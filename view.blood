@@ -1,28 +1,36 @@
-/// Draws the window: the path and scan on top, the biggest items on the left, the map, and the
-/// item under the pointer at the bottom.
+/// Draws the window: the path on top, the summary or the running scan, the tabs, the open view,
+/// and the item under the pointer at the bottom.
 namespace clot
 
-priv const SIDE: f32 = 300.0
-priv const TOP: f32 = 56.0
-priv const BOTTOM: f32 = 48.0
+priv const TOP: f32 = 52.0
+priv const BAND: f32 = 96.0
+priv const TABS: f32 = 42.0
+priv const BOTTOM: f32 = 40.0
 priv const EDGE: f32 = 14.0
-priv const LISTED: u64 = 12
+priv const NAME_RED: u32 = 0xf01c2a
+/// Where the letters of the name run, inside their 200 points.
+priv const NAME_RUNS: [Drip; 6] = [
+    Drip { x: 34.0, half: 3.0, long: 22.0 }, Drip { x: 66.0, half: 2.5, long: 13.0 }, Drip { x: 84.0, half: 3.5, long: 36.0 }
+    Drip { x: 117.0, half: 2.5, long: 16.0 }, Drip { x: 127.0, half: 3.0, long: 28.0 }, Drip { x: 168.0, half: 4.0, long: 40.0 }
+]
+/// Windows narrower than this get a shorter summary.
+priv const NARROW: f32 = 1040.0
 /// About how wide one letter is, as a share of the font size, for cutting long names.
-priv const LETTER: f32 = 0.56
+pub const LETTER: f32 = 0.56
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
-    v.col("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.bg) }) }) { mut v =>
+    let night = ui.Gradient { from: rgb(0x210509), to: rgb(NIGHT), vertical: true }
+    let page = v.style(ui.Style { bg: .Some(rgb(NIGHT)), gradient: .Some(night), color: .Some(rgb(INK)) })
+    v.col("root", ui.Box { h: .Fill, style: page }) { mut v =>
         v.key(ui.KeyIn.Char { ch: 'o' }, ui.Mods { cmd: true }, .Pick)
         v.key(ui.KeyIn.F { n: 5 }, ui.Mods {}, .Rescan)
         v.key(ui.KeyIn.Backspace, ui.Mods {}, .Up)
         v.key(ui.KeyIn.Escape, ui.Mods {}, .Clear)
         if s.has_folder() {
             draw_top(s, mut v)
-            v.row("middle", ui.Box { h: .Fill, gap: EDGE, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
-                draw_side(s, mut v)
-                draw_map(s, mut v)
-            }
+            draw_band(s, mut v)
+            draw_tabs(s, mut v)
+            draw_view(s, mut v)
             draw_bottom(s, mut v)
         } else {
             draw_welcome(s, mut v)
@@ -30,127 +38,265 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     }
 }
 
+/// A style for text of one size and color.
+pub fn words(mut v: ui.View<Msg>, size: f32, face: u8, ink: u32) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(rgb(ink)) })
+}
+
+priv fn blood_button(mut v: ui.View<Msg>, key: str, label: str, strong: bool, move msg: Msg) {
+    v.button_styled(key, label, v.style(ui.Style {
+        bg: .Some(rgb(if strong { 0xb30f1b } else { 0x3a0a10 })), color: .Some(rgb(0xffffff))
+        hover_bg: .Some(rgb(if strong { 0xe01a28 } else { 0x641019 })), pressed_bg: .Some(rgb(BLOOD_DARK))
+        border_w: 1.0, border: .Some(rgb(if strong { 0xff6a66 } else { EDGE_LINE })), radius: 8.0
+        pad: ui.Insets.xy(14.0, 7.0), font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD)
+    }), move msg)
+}
+
 priv fn draw_welcome(s: State, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
-    let title = v.style(ui.Style { font: ui.Font.sized(26.0, ui.FACE_SEMIBOLD) })
-    let muted = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
-    v.col("welcome", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 14.0 }) { mut v =>
-        v.text_box("title", "See what is taking up space", .Hug, .Hug, title)
-        v.text_box("about", "Clot only looks. It never changes or deletes your files.", .Hug, .Hug, muted)
-        v.spacer("gap", .Fixed(1.0), .Fixed(6.0))
-        pick_button(mut v)
-        v.text_box("note", s.note, .Hug, .Hug, muted)
+    let (w, h) = (v.width(), v.height())
+    let all = ui.Box { w: .Fixed(w), h: .Fixed(h) }
+    v.stack("welcome", all) { mut v =>
+        v.col_rev("scene", (w.to_u64() << 14) | h.to_u64(), all) { mut v => paint_scene(w, h, mut v) }
+        v.col_rev("shine", (w.to_u64() << 14) | h.to_u64(), all) { mut v =>
+            paint_shine(mut v, 16.0, welcome_runs(w, h))
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(w / 2.0 - 22.0, h / 2.0 - 108.0, 9.0, 22.0), fill: ui.Color.from_rgb(0xffe4de, 0.6), radius: 4.5 })
+        }
+        draw_rain(w, h, mut v)
+        v.col("text", ui.Box { align: .Center, justify: .Center, gap: 12.0, ..all }) { mut v =>
+            v.spacer("drop", .Fixed(1.0), .Fixed(96.0))
+            draw_name(mut v)
+            v.text_box("about", "See what is bleeding your drive dry of space", .Hug, .Hug, words(mut v, 21.0, ui.FACE_SEMIBOLD, INK))
+            v.text_box("safe", "Clot only looks. It never changes or deletes your files.", .Hug, .Hug, words(mut v, 14.0, ui.FACE_REGULAR, INK_MUTED))
+            v.spacer("gap", .Fixed(1.0), .Fixed(4.0))
+            blood_button(mut v, "pick", "Choose a folder", true, .Pick)
+            v.text_box("note", s.note, .Hug, .Hug, words(mut v, 14.0, ui.FACE_MEDIUM, 0xffc36b))
+        }
     }
 }
 
-/// The kit's main button is red, and red is kept for deleting.
-priv fn pick_button(mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
-    v.button_styled("pick", "Choose a folder", v.style(ui.Style {
-        bg: .Some(t.text), color: .Some(t.bg), radius: 7.0, pad: ui.Insets.xy(14.0, 7.0)
-        hover_bg: .Some(ui.Color.from_rgb(0xd4d4d8, 1.0))
-        font: ui.Font.sized(13.0, ui.FACE_MEDIUM)
-    }), .Pick)
+/// The still part of the welcome screen: blood running from the top, and one big drop.
+priv fn paint_scene(w: f32, h: f32, mut v: ui.View<Msg>) {
+    paint_splatter(mut v, ui.Rect.new(w * 0.02, h * 0.42, w * 0.24, h * 0.36), 21)
+    paint_splatter(mut v, ui.Rect.new(w * 0.74, h * 0.42, w * 0.24, h * 0.36), 8)
+    paint_drips(mut v, w, 16.0, welcome_runs(w, h))
+    let slices: Vec<ui.engine.TriInst> = []
+    push_drop(mut slices, w / 2.0, h / 2.0 - 184.0, 116.0)
+    let x: f32 = 0.0
+    while x < w {
+        let (from, to) = (pool_top(x, h), pool_top(x + 12.0, h))
+        push_slice(mut slices, x, 12.0, (from, to), (h, h), rgb(0xc8101e), rgb(0x3a050a))
+        x += 12.0
+    }
+    v.tris(slices)
+}
+
+/// Short in the middle, where the big drop is.
+priv fn welcome_runs(w: f32, h: f32) -> Vec<Drip> {
+    [Drip { long: if (d.x - w / 2.0).abs() < 70.0 { std.num.min<f32>(d.long, 34.0) } else { d.long }, ..d } for d in drips(w, h * 0.26, 4)]
+}
+
+/// The surface of the blood gathered at the bottom.
+priv fn pool_top(x: f32, h: f32) -> f32 { h - 46.0 + 5.0 * std.f32.sin(x * 0.017) + 3.0 * std.f32.sin(x * 0.041 + 1.0) }
+
+/// The name in big letters that have started to run.
+priv fn draw_name(mut v: ui.View<Msg>) {
+    v.stack("title", ui.Box { w: .Fixed(200.0), h: .Fixed(122.0) }) { mut v =>
+        v.canvas_static("runs", ui.Size { w: 200.0, h: 122.0 }) { mut c =>
+            for run in NAME_RUNS {
+                c.line(ui.canvas.Pt.new(run.x, 81.0), ui.canvas.Pt.new(run.x, 78.0 + run.long), ui.canvas.StrokeStyle { width: run.half * 2.0, ink: rgb(NAME_RED), caps: ui.CAP_ROUND })
+            }
+        }
+        v.decorative()
+        let big = v.style(ui.Style { font: ui.Font.aligned(76.0, ui.FACE_BOLD, .Center), color: .Some(rgb(NAME_RED)) })
+        v.text_box("name", "CLOT", .Fixed(200.0), .Hug, big)
+    }
+}
+
+/// Drops falling down the welcome screen.
+priv fn draw_rain(w: f32, h: f32, mut v: ui.View<Msg>) {
+    v.canvas("rain", ui.Size { w, h }) { mut c, _ =>
+        let r = std.rand.seeded(3)
+        for _ in 0..16u64 {
+            let x = r.below(1000).to_f32() / 1000.0 * w
+            let period_ns = 1_600_000_000 + r.below(2_600) * 1_000_000
+            c.line(ui.canvas.Pt.new(x, 16.0), ui.canvas.Pt.new(x, h), ui.canvas.StrokeStyle {
+                width: 3.5, ink: ui.Color.from_rgb(0xc8101e, 0.8), s1: 0.02, caps: ui.CAP_ROUND, drift: .Slide { period_ns }
+            })
+        }
+    }
+    v.decorative()
 }
 
 priv fn draw_top(s: State, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
-    let muted = v.style(ui.Style { color: .Some(t.muted) })
-    v.row("top", ui.Box { h: .Fixed(TOP), align: .Center, gap: 6.0, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
-        pick_button(mut v)
+    let muted = words(mut v, 13.0, ui.FACE_REGULAR, 0xffb3ac)
+    let wet = v.style(ui.Style { bg: .Some(rgb(0x74080f)), gradient: .Some(ui.Gradient { from: rgb(0x3a050a), to: rgb(0x74080f), vertical: true }) })
+    v.row("top", ui.Box { h: .Fixed(TOP), align: .Center, gap: 6.0, pad: ui.Insets.xy(EDGE, 0.0), style: wet }) { mut v =>
+        v.text_box("name", "CLOT", .Hug, .Hug, words(mut v, 20.0, ui.FACE_BOLD, 0xffffff))
+        v.spacer("gap", .Fixed(6.0), .Fixed(1.0))
+        blood_button(mut v, "pick", "Choose a folder", true, .Pick)
         let chain = s.scan.tree.chain(s.folder)
         // The scanned folder and the last few always show; what is between them folds into dots.
-        let skip_to = if chain.len() > 4 { chain.len() - 3 } else { 1 }
+        let last = if v.width() < NARROW { 2 } else { 3 }
+        let skip_to = if chain.len() > last + 1 { chain.len() - last } else { 1 }
         for i in 0..chain.len() {
             if i > 0 && i < skip_to { continue }
             if i > 0 { v.text_box("then$i", if i == skip_to && skip_to > 1 { "›  …  ›" } else { "›" }, .Hug, .Hug, muted) }
-            let name = ui.tokens.fit(s.scan.tree.nodes[chain[i].to_u64()].name, if i == 0 { 36 } else { 18 }, .Middle)
-            ui.kit.button(mut v, "crumb$i", name, ui.kit.ButtonStyle { kind: .Ghost }, .Dark, .Open(chain[i]))
+            let name = ui.tokens.fit(s.scan.tree.nodes[chain[i].to_u64()].name, if i == 0 { 30 } else { 18 }, .Middle)
+            let crumb = v.style(ui.Style {
+                bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(0xa5121e)), pressed_bg: .Some(rgb(BLOOD_DARK)), radius: 6.0
+                pad: ui.Insets.xy(8.0, 5.0), color: .Some(rgb(INK)), font: ui.Font.sized(13.5, ui.FACE_MEDIUM)
+            })
+            v.button_styled("crumb$i", name, crumb, .Open(chain[i]))
         }
         v.space()
-        if s.scanning { ui.kit.spinner(mut v, "busy", 14.0, t.accent) }
-        v.text_box("status", status(s), .Hug, .Hug, muted)
-        ui.kit.button(mut v, "rescan", "Rescan", ui.kit.ButtonStyle {}, .Dark, .Rescan)
+        v.text_box("note", ui.tokens.fit(s.note, 48, .Right), .Hug, .Hug, words(mut v, 13.0, ui.FACE_MEDIUM, 0xffd48a))
+        blood_button(mut v, "rescan", "Rescan", false, .Rescan)
     }
 }
 
-pub fn status(s: State) -> str {
-    if s.note != "" { return s.note.clone() }
-    let root = s.scan.tree.nodes[0]
-    let total = "${show_size(root.size)} in ${show_count(root.files)} files"
-    if s.scanning { return "Scanning: $total" }
-    if s.scan.unreadable > 0 { "$total, ${show_count(s.scan.unreadable)} could not be read" } else { total }
+/// The scan while it runs, and what it found once it is done.
+priv fn draw_band(s: State, mut v: ui.View<Msg>) {
+    let w = v.width()
+    let all = ui.Box { w: .Fixed(w), h: .Fixed(BAND) }
+    v.stack("band", all) { mut v =>
+        v.col_rev("drips", w.to_u64(), all) { mut v => paint_drips(mut v, w, 3.0, drips(w, 44.0, 2)) }
+        v.col_rev("shine", w.to_u64(), all) { mut v => paint_shine(mut v, 3.0, drips(w, 44.0, 2)) }
+        if s.scanning { draw_scan(s, w, mut v) } else { draw_summary(s, w, mut v) }
+    }
 }
 
-priv fn draw_side(s: State, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
-    let heading = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD), color: .Some(t.muted) })
-    let small = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(t.muted) })
-    v.col("side", ui.Box { w: .Fixed(SIDE), h: .Fill, gap: 8.0 }) { mut v =>
-        v.text("heading", "Biggest in this folder", heading)
-        v.scroll("list", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
-            let kids = s.scan.tree.children(s.folder)
-            let most = if kids.len() > 0 { s.scan.tree.nodes[kids[0].to_u64()].size } else { 0 }
-            for i in 0..kids.len() {
-                if i == LISTED { break }
-                draw_item(s, kids[i], most, mut v)
-            }
+priv fn draw_scan(s: State, w: f32, mut v: ui.View<Msg>) {
+    let root = s.scan.tree.nodes[0]
+    let t = seconds(v.now_ns)
+    let inner = w - EDGE * 2.0
+    let strong = words(mut v, 13.5, ui.FACE_SEMIBOLD, 0xffffff)
+    v.col("scan", ui.Box { w: .Fixed(w), h: .Fixed(BAND), gap: 5.0, pad: ui.Insets { left: EDGE, right: EDGE, top: 12.0 } }) { mut v =>
+        v.row("line", ui.Box { align: .Center }) { mut v =>
+            plate(mut v, "what", "Bleeding out ${ui.tokens.fit(root.name, 40, .Middle)}: scanning", 0.94, strong)
+            v.space()
+            plate(mut v, "found", "${show_size(root.size)} in ${show_count(root.files)} files so far", 0.94, strong)
         }
+        if s.summary.progress is .Some(share) {
+            let level = v.spring("level", ui.clamp01(share), ui.motion.DRIFT)
+            draw_vial(mut v, "vial", inner, 42.0, .Level(std.num.max<f32>(level, 0.012)), .Some(t), show_progress(s.summary.progress))
+        } else {
+            draw_vial(mut v, "vial", inner, 42.0, .Slosh, .Some(t), show_progress(s.summary.progress))
+        }
+        draw_leaks(mut v, inner, 14.0, t)
+    }
+}
+
+/// How far the scan is, or that nobody can tell.
+pub fn show_progress(progress: Option<f32>) -> str {
+    if progress is .Some(share) { "${(ui.clamp01(share) * 100.0).to_u64()}%" } else { "Total unknown, still counting" }
+}
+
+/// Kept small enough that the waves stay smooth however long the computer has been on.
+priv fn seconds(now_ns: u64) -> f32 { ((now_ns % 3_600_000_000_000).to_f64() / 1e9).to_f32() }
+
+priv fn draw_summary(s: State, w: f32, mut v: ui.View<Msg>) {
+    let root = s.scan.tree.nodes[0]
+    let has_drive = s.summary.drive_total > 0
+    let tight = w < NARROW
+    let drive_w = if tight { 300.0 } else { w * 0.36 }
+    v.row("summary", ui.Box { w: .Fixed(w), h: .Fixed(BAND), gap: 8.0, pad: ui.Insets { left: EDGE, right: EDGE, top: 14.0, bottom: 6.0 } }) { mut v =>
+        if has_drive { draw_drive(s, drive_w, mut v) }
+        draw_fact(mut v, "found", "Used on disk", show_size(root.size))
+        draw_fact(mut v, "files", "Files", show_count(root.files))
+        draw_fact(mut v, "time", "Scan took", show_time(s.summary.millis))
+        draw_fact(mut v, "unreadable", "Could not be read", "${show_count(s.scan.unreadable)}${if s.scan.unreadable == 1 { " item" } else { " items" }}")
+    }
+}
+
+priv fn card(mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(rgb(PANEL)), border_w: 1.0, border: .Some(rgb(EDGE_LINE)), radius: 9.0, pad: ui.Insets.xy(12.0, 8.0) })
+}
+
+priv fn draw_fact(mut v: ui.View<Msg>, key: str, what: str, value: str) {
+    v.col(key, ui.Box { w: .Fill, h: .Fill, justify: .Center, gap: 2.0, style: card(mut v) }) { mut v =>
+        v.text_box("what", what, .Hug, .Hug, words(mut v, 12.0, ui.FACE_REGULAR, INK_MUTED))
+        v.text_box("value", value, .Hug, .Hug, words(mut v, if v.width() < NARROW { 17.0 } else { 21.0 }, ui.FACE_BOLD, 0xffffff))
+    }
+}
+
+priv fn draw_drive(s: State, w: f32, mut v: ui.View<Msg>) {
+    let Summary { drive_total: total, drive_free: free, .. } = s.summary
+    let used = total - std.num.min<u64>(free, total)
+    let share = (used.to_f64() / total.to_f64()).to_f32()
+    let small = words(mut v, 12.0, ui.FACE_REGULAR, INK_MUTED)
+    v.col("drive", ui.Box { w: .Fixed(w), h: .Fill, gap: 6.0, justify: .Center, style: card(mut v) }) { mut v =>
+        v.row("line", ui.Box { align: .End }) { mut v =>
+            v.text_box("used", "${show_size(used)} used", .Hug, .Hug, words(mut v, 14.0, ui.FACE_BOLD, 0xffffff))
+            v.space()
+            v.text_box("free", "${show_size(free)} free of ${show_size(total)}", .Hug, .Hug, small)
+        }
+        draw_vial(mut v, "vial", w - 26.0, 26.0, .Level(share), .None, "Drive ${(share * 100.0 + 0.5).to_u64()}% full")
+    }
+}
+
+pub fn show_time(millis: u64) -> str {
+    if millis < 60_000 { return "${millis / 1000}.${millis % 1000 / 100} s" }
+    "${millis / 60_000} min ${millis / 1000 % 60} s"
+}
+
+priv fn draw_tabs(s: State, mut v: ui.View<Msg>) {
+    v.row("tabs", ui.Box { h: .Fixed(TABS), align: .Center, gap: 6.0, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
+        for i in 0..VIEWS.len() {
+            let on = VIEWS[i] == s.view
+            let tab = v.style(ui.Style {
+                bg: .Some(rgb(if on { 0xb30f1b } else { 0x2a080d })), hover_bg: .Some(rgb(if on { 0xc91422 } else { 0x4f0d15 })), pressed_bg: .Some(rgb(BLOOD_DARK))
+                border_w: 1.0, border: .Some(rgb(if on { 0xff6a66 } else { 0x5a1119 })), radius: 8.0, pad: ui.Insets.xy(13.0, 6.0)
+                color: .Some(rgb(if on { 0xffffff } else { INK_MUTED })), font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD)
+            })
+            v.button_styled("tab$i", VIEWS[i].label(), tab, .Show(VIEWS[i]))
+        }
+        v.space()
+        if s.view == .Map { draw_legend(mut v) }
+    }
+}
+
+/// What the colors mean, on two lines so it fits narrow windows.
+priv fn draw_legend(mut v: ui.View<Msg>) {
+    let small = words(mut v, 11.5, ui.FACE_REGULAR, INK)
+    v.col("legend", ui.Box { w: .Fixed(330.0), gap: 3.0 }) { mut v =>
         for line in 0..2u64 {
-            v.row_at("legend", line, ui.Box { gap: 6.0, align: .Center }) { mut v =>
-                for i in 0..3u64 {
-                    let kind = FILE_TYPES[line * 3 + i]
-                    let dot = v.style(ui.Style { bg: .Some(type_color(kind)), radius: 3.0 })
-                    v.rect("dot$i", ui.Box { w: .Fixed(10.0), h: .Fixed(10.0), style: dot })
-                    v.text_box("type$i", kind.label(), .Fixed(74.0), .Hug, small)
+            v.row_at("line", line, ui.Box { gap: 5.0, align: .Center }) { mut v =>
+                for i in 0..4u64 {
+                    let at = line * 4 + i
+                    if at > FILE_TYPES.len() { break }
+                    let (color, name) = if at < FILE_TYPES.len() { (type_color(FILE_TYPES[at]), FILE_TYPES[at].label()) } else { (small_color(), "Small files") }
+                    v.rect("dot$i", ui.Box { w: .Fixed(10.0), h: .Fixed(10.0), style: v.style(ui.Style { bg: .Some(color), radius: 3.0, border_w: 0.5, border: .Some(rgb(0xffd8d2)) }) })
+                    v.text_box("type$i", name, .Fixed(64.0), .Hug, small)
                 }
             }
         }
-        v.text("sizes", "File sizes, not space on disk", small)
     }
 }
 
-priv fn draw_item(s: State, id: u32, most: u64, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
-    let node = s.scan.tree.nodes[id.to_u64()]
-    let is_folder = node.kind == .Dir
-    let row = v.style(ui.Style {
-        pad: ui.Insets.xy(8.0, 6.0), radius: 6.0
-        bg: if s.selected == .Some(id) { .Some(t.border) } else { .None }
-        hover_bg: .Some(ui.Color.over_srgb(t.bg, t.text, 0.08))
-    })
-    let name = v.style(ui.Style { font: ui.Font.sized(12.5, if is_folder { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }) })
-    let muted = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) })
-    let track = v.style(ui.Style { bg: .Some(t.surface), radius: 2.0 })
-    let color = if is_folder { t.muted } else { type_color(file_type(node.name)) }
-    let bar = v.style(ui.Style { bg: .Some(color), radius: 2.0 })
-    let full = SIDE - 16.0
-    let share = if most == 0 { 0.0 } else { (node.size.to_f64() / most.to_f64()).to_f32() }
-    v.col_ix(id.to_u64(), ui.Box { gap: 5.0, style: row }) { mut v =>
-        v.on_click(if is_folder { .Open(id) } else { .Select(id) })
-        v.row("line", ui.Box { align: .Center }) { mut v =>
-            v.text_box("name", ui.tokens.fit(label(node), 29, .Middle), .Hug, .Hug, name)
-            v.space()
-            v.text_box("size", show_size(node.size), .Hug, .Hug, muted)
-        }
-        v.col("track", ui.Box { w: .Fixed(full), h: .Fixed(4.0), style: track }) { mut v =>
-            v.rect("bar", ui.Box { w: .Fixed(full * share), h: .Fill, style: bar })
+priv fn draw_view(s: State, mut v: ui.View<Msg>) {
+    let area = ui.Rect.new(0.0, 0.0, v.width() - EDGE * 2.0, v.height() - TOP - BAND - TABS - BOTTOM)
+    if area.w < 40.0 || area.h < 40.0 { return }
+    v.row("view", ui.Box { h: .Fixed(area.h), pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
+        match s.view {
+            .Map => draw_map(s, area, mut v)
+            .Biggest => draw_biggest(s, area, mut v)
+            .Types => draw_types(s, area, mut v)
+            .Rebuildable => draw_rebuildable(s, area, mut v)
         }
     }
 }
 
 priv fn draw_bottom(s: State, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
-    let muted = v.style(ui.Style { color: .Some(t.muted) })
+    let muted = words(mut v, 13.0, ui.FACE_REGULAR, INK_MUTED)
     let id = s.hover ?? s.selected ?? s.folder
     let node = s.scan.tree.nodes[id.to_u64()]
-    let cells = ((v.width() - 420.0) / (13.0 * LETTER)).to_u64()
+    let cells = ((v.width() - 330.0) / (13.0 * LETTER)).to_u64()
     v.row("bottom", ui.Box { h: .Fixed(BOTTOM), align: .Center, gap: 18.0, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
-        v.text_box("path", ui.tokens.fit(full_name(s.scan.tree, id), cells, .Middle), .Hug, .Hug, ui.StyleId.none())
+        v.text_box("path", ui.tokens.fit(full_name(s.scan.tree, id), cells, .Middle), .Hug, .Hug, words(mut v, 13.0, ui.FACE_REGULAR, INK))
         v.space()
         if node.kind == .File { v.text_box("type", file_type(node.name).label(), .Hug, .Hug, muted) }
         if node.kind == .Dir { v.text_box("files", "${show_count(node.files)} files", .Hug, .Hug, muted) }
-        v.text_box("size", show_size(node.size), .Hug, .Hug, v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD) }))
+        v.text_box("size", show_size(node.size), .Hug, .Hug, words(mut v, 15.0, ui.FACE_BOLD, 0xffffff))
     }
 }
 
@@ -163,99 +309,4 @@ priv fn full_name(t: Tree, id: u32) -> str {
     let node = t.nodes[id.to_u64()]
     if node.kind != .SmallFiles { return t.path(id) }
     "${label(node)} in ${t.path(t.parent(id) ?? ROOT)}"
-}
-
-priv fn draw_map(s: State, mut v: ui.View<Msg>) {
-    let area = ui.Rect.new(0.0, 0.0, v.width() - SIDE - EDGE * 3.0, v.height() - TOP - BOTTOM)
-    if area.w < 40.0 || area.h < 40.0 { return }
-    let size = ui.Box { w: .Fixed(area.w), h: .Fixed(area.h) }
-    v.stack("map", size) { mut v =>
-        // Laid out again only when the folder, the scan or the window changes.
-        v.col_rev("tiles", (s.rev << 28) | (area.w.to_u64() << 14) | area.h.to_u64(), size) { mut v =>
-            for tile in tiles(s.scan.tree, s.folder, area) { paint_tile(s.scan.tree.nodes[tile.id.to_u64()], tile, mut v) }
-        }
-        v.col("marks", size) { mut v =>
-            if s.selected is .Some(id) { outline(s, area, id, 2.0, mut v) }
-            if s.hover is .Some(id) {
-                outline(s, area, id, 1.0, mut v)
-                paint_tip(s, area, id, mut v)
-            }
-        }
-    }
-    v.on_input { move e => map_input(s, area, e) }
-}
-
-priv fn map_input(s: State, area: ui.Rect, e: ui.InputEvent) -> ui.Reply<Msg> {
-    let under: Option<u32> = if tile_at(s.scan.tree, s.folder, area, e.x, e.y) is .Some(tile) { .Some(tile.id) } else { .None }
-    match e.kind {
-        .Move => if under == s.hover { .Pass } else { .Send(.Hover(under)) }
-        .Leave => .Send(.Hover(.None))
-        .Down { button: .Left, clicks } => {
-            let .Some(id) = under else { return .Send(.Clear) }
-            if clicks % 2 == 0 { .Send(.Open(id)) } else { .Send(.Select(id)) }
-        }
-        _ => .Pass
-    }
-}
-
-priv fn paint_tile(n: Node, tile: Tile, mut v: ui.View<Msg>) {
-    // Half a point off each side leaves a thin gap between neighbors.
-    let at = tile.at.inset(if tile.at.w > 6.0 && tile.at.h > 6.0 { 1.0 } else { 0.5 })
-    let kind = file_type(n.name)
-    let (fill, ink) = if n.kind == .File { (type_color(kind), type_ink(kind)) } else { (folder_color(tile.depth), ui.Theme.dark().text) }
-    let _ = v.paint_rect(ui.PaintRect { at, fill, radius: if at.w > 14.0 && at.h > 14.0 { 3.0 } else { 0.0 } })
-    if at.w < 44.0 || at.h < 18.0 { return }
-    let face = if n.kind == .Dir { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }
-    let font = ui.Font.sized(11.5, face)
-    let cells = ((at.w - 12.0) / (11.5 * LETTER)).to_u64()
-    let text = show_size(n.size)
-    // An open folder has one line, so its size follows its name when both fit. Names too long
-    // for their tile are cut as they are drawn.
-    let first = if tile.open && label(n).str_width() + text.len() + 2 <= cells { "${label(n)}  $text" } else { label(n) }
-    let _ = v.paint_text(first, ui.PaintText { at: ui.Rect.new(at.x + 6.0, at.y + 2.0, at.w - 12.0, 15.0), color: ink, font })
-    if !tile.open && at.h >= 36.0 && text.len() <= cells {
-        let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(at.x + 6.0, at.y + 17.0, at.w - 12.0, 15.0), color: ink.with_alpha(0.8), font })
-    }
-}
-
-priv fn outline(s: State, area: ui.Rect, id: u32, width: f32, mut v: ui.View<Msg>) {
-    if tile_of(s.scan.tree, s.folder, area, id) is .Some(tile) {
-        let _ = v.paint_rect(ui.PaintRect { at: tile.at, fill: ui.Color.clear(), radius: 3.0, border_w: width, border_color: ui.Color.from_rgb(0xffffff, 1.0) })
-    }
-}
-
-/// The name and size next to the item under the pointer, for tiles too small to say it.
-priv fn paint_tip(s: State, area: ui.Rect, id: u32, mut v: ui.View<Msg>) {
-    let .Some(tile) = tile_of(s.scan.tree, s.folder, area, id) else { return }
-    let t = ui.Theme.dark()
-    let node = s.scan.tree.nodes[id.to_u64()]
-    let text = "${ui.tokens.fit(label(node), 40, .Middle)}   ${show_size(node.size)}"
-    let w = text.str_width().to_f32() * 12.0 * LETTER + 22.0
-    let right_most = area.w - w
-    let x = if tile.at.x < right_most { tile.at.x } else { right_most }
-    let y = if tile.at.y >= 30.0 { tile.at.y - 28.0 } else if tile.at.bottom() + 28.0 < area.h { tile.at.bottom() + 4.0 } else { tile.at.y + HEADER + 4.0 }
-    let at = ui.Rect.new(if x < 0.0 { 0.0 } else { x }, y, w, 24.0)
-    let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.from_rgb(0x09090b, 1.0), radius: 5.0, border_w: 1.0, border_color: ui.Color.from_rgb(0x52525b, 1.0) })
-    let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(at.x + 9.0, at.y + 4.0, at.w - 10.0, 16.0), color: t.text, font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
-}
-
-/// Picked so any two stay apart for color-blind eyes too. Red is kept for deleting.
-priv fn type_color(t: FileType) -> ui.Color {
-    ui.Color.from_rgb(match t {
-        .Video => 0xb772bb
-        .Image => 0x1ea87b
-        .Archive => 0xcb7738
-        .Code => 0x29a3f7
-        .Program => 0x5d4fb9
-        .Other => 0x6b6b6b
-    }, 1.0)
-}
-
-priv fn type_ink(t: FileType) -> ui.Color {
-    ui.Color.from_rgb(if t == .Program || t == .Other { 0xffffff } else { 0x0c0c0e }, 1.0)
-}
-
-/// Neutral frames, a little lighter the deeper they are.
-priv fn folder_color(depth: u64) -> ui.Color {
-    ui.Color.from_rgb(if depth == 0 { 0x232327 } else if depth == 1 { 0x2f2f35 } else { 0x3d3d44 }, 1.0)
 }

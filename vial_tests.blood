@@ -1,0 +1,19 @@
+namespace clot
+
+test "blood reaches as far as the level and no further" {
+    for i in 0..60u64 {
+        let t = i.to_f32() / 10.0
+        assert depth_at(.Level(0.5), 100.0, 1000.0, 42.0, t) > 20.0
+        assert depth_at(.Level(0.5), 499.0, 1000.0, 42.0, t) < 20.0
+        assert depth_at(.Level(0.5), 501.0, 1000.0, 42.0, t) == 0.0
+    }
+}
+
+test "blood sloshes along the whole vial and stays inside it" {
+    for i in 0..60u64 {
+        for x in 0..=10u64 {
+            let deep = depth_at(.Slosh, x.to_f32() * 100.0, 1000.0, 42.0, i.to_f32() / 10.0)
+            assert deep > 0.0 && deep < 42.0
+        }
+    }
+}
