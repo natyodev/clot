@@ -25,9 +25,11 @@ priv const NOTICE: f32 = 32.0
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     let page = v.style(ui.Style { bg: .Some(rgb(NIGHT)), color: .Some(rgb(INK)) })
     v.stack("root", ui.Box { style: page, ..ui.Box.fill() }) { mut v =>
-        v.key(ui.KeyIn.Char { ch: 'o' }, ui.Mods { cmd: true }, .Pick)
-        v.key(ui.KeyIn.F { n: 5 }, ui.Mods {}, .Rescan)
-        if s.menu is .None && s.item_menu is .None {
+        if s.asked is .None {
+            v.key(ui.KeyIn.Char { ch: 'o' }, ui.Mods { cmd: true }, .Pick)
+            v.key(ui.KeyIn.F { n: 5 }, ui.Mods {}, .Rescan)
+        }
+        if s.menu is .None && s.item_menu is .None && s.asked is .None {
             v.key(ui.KeyIn.Backspace, ui.Mods {}, .Up)
             v.key(ui.KeyIn.Escape, ui.Mods {}, .Clear)
             v.key(ui.KeyIn.Hotkey { id: RIGHT_CLICK }, ui.Mods {}, .Aim(true))
@@ -46,6 +48,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             }
             draw_menu(s, FIELD_X, (TOP + FIELD_H) / 2.0 + 2.0, 360.0, mut v)
             draw_item_menu(s, mut v)
+            draw_confirm(s, mut v)
         } else {
             draw_welcome(s, mut v)
             draw_menu(s, (v.width() - WELCOME_W) / 2.0, welcome_top(v.height()) + 100.0 + FIELD_H + 2.0, WELCOME_W, mut v)
@@ -78,7 +81,7 @@ priv fn draw_welcome(s: State, mut v: ui.View<Msg>) {
         v.col("text", ui.Box { align: .Center, pad: ui.Insets { top }, ..all }) { mut v =>
             v.text_box("name", "CLOT", .Hug, .Fixed(44.0), words(mut v, 34.0, ui.FACE_BOLD, 0xffffff))
             v.text_box("about", "See what is bleeding your drive dry of space.", .Hug, .Fixed(22.0), words(mut v, 14.0, ui.FACE_REGULAR, INK))
-            v.text_box("safe", "Clot only looks. It never changes or deletes your files.", .Hug, .Fixed(34.0), words(mut v, 13.0, ui.FACE_REGULAR, INK_MUTED))
+            v.text_box("safe", "Clot only looks. Nothing moves to the Recycle Bin unless you say so.", .Hug, .Fixed(34.0), words(mut v, 13.0, ui.FACE_REGULAR, INK_MUTED))
             draw_field(s, WELCOME_W, "Choose what to scan", mut v)
             v.spacer("gap", .Fixed(1.0), .Fixed(12.0))
             v.text_box("note", s.note, .Hug, .Hug, words(mut v, 13.0, ui.FACE_REGULAR, BLOOD_BRIGHT))

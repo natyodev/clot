@@ -2,7 +2,7 @@
 
 Clot finds what is blocking your drive. It shows what is filling a disk and lets you safely move it to the Recycle Bin.
 
-It is a native desktop app written in [Blood](https://github.com/anomalyco/blood), for Windows and Mac. It is at an early stage: today it maps what fills your main Windows drive, or any folder you choose. It cannot delete anything yet.
+It is a native desktop app written in [Blood](https://github.com/anomalyco/blood), for Windows and Mac. It is at an early stage: today it maps what fills your main Windows drive, or any folder you choose. On Windows, a right-click on an item opens a menu that can move it to the Recycle Bin. Clot always asks first, and never deletes anything itself.
 
 ## Build and test
 
@@ -16,9 +16,9 @@ blood build clot.main -o clot
 ## Where things are
 
 - `src/main.blood` starts Clot: it opens the window or runs `--list`.
-- `src/core/` is shared by every system: scanning, the folder tree, the biggest apps and folders, file types and sizes.
+- `src/core/` is shared by every system: scanning, the folder tree, the biggest apps and folders, file types and sizes, and what may go to the Recycle Bin.
 - `src/app/` is the window, also shared by every system.
-- `src/windows/` is only for Windows: listing folders quickly and reading an NTFS drive's file table.
+- `src/windows/` is only for Windows: listing folders quickly, reading an NTFS drive's file table, right-clicks, File Explorer and the Recycle Bin.
 
 Code that only a Mac needs will go in `src/mac/`. There is none yet.
 
@@ -26,4 +26,4 @@ Tests sit beside the code they test, in files ending in `_tests.blood`.
 
 ## Keys
 
-Ctrl+O chooses a folder, F5 scans again, Backspace goes up a folder and Escape clears the selection. Double-click a folder on the map to zoom in.
+Ctrl+O chooses a folder, F5 scans again, Backspace goes up a folder and Escape clears the selection. Double-click a folder on the map to zoom in. The right mouse button, the Menu key and Shift+F10 open the menu of an item.

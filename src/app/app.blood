@@ -51,6 +51,9 @@ pub enum Msg {
     /// Does something with the item whose menu is open.
     Do(Action)
     HideNotice
+    /// Moves the item in question to the Recycle Bin. Only the button in the question sends this.
+    MoveNow
+    CancelMove
 }
 
 pub struct State {
@@ -76,6 +79,10 @@ pub struct State {
     pub item_menu: Option<ItemMenu> = .None
     /// What just happened to an item, until the person has read it.
     pub notice: str = ""
+    /// The item that may go to the Recycle Bin, while the question is on screen.
+    pub asked: Option<Asked> = .None
+    /// Whether anything went to the bin since the scan, so the bytes per type are a little old.
+    pub moved: bool = false
     /// Text for the clipboard, which only the window itself can reach.
     pub to_copy: Option<str> = .None
     /// Goes up whenever the map has to be laid out again.
@@ -101,6 +108,8 @@ priv const LAYOUT_NS: u64 = 250_000_000
 priv const BEAT_MS: i64 = 33
 priv const ROWS: u64 = 100
 priv const RECENT: u64 = 5
+/// How long the question has to be on screen before it takes yes for an answer.
+priv const READ_NS: u64 = 500_000_000
 /// Where the menu opens from the keyboard, which points at no place.
 priv const KEY_MENU_X: f32 = 300.0
 priv const KEY_MENU_Y: f32 = 180.0
@@ -172,6 +181,8 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Folde
         .CloseItem => s.item_menu = .None
         .Do(action) => if s.item_menu.take() is .Some(menu) { do_action(mut s, menu.id, action, mut cmds) }
         .HideNotice => s.notice = ""
+        .MoveNow => if s.asked.take() is .Some(asked) { move_asked(mut s, move asked) }
+        .CancelMove => s.asked = .None
     }
     if s.scanning && s.beating != s.run {
         s.beating = s.run
@@ -222,8 +233,49 @@ priv fn do_action(mut s: State, id: u32, action: Action, mut cmds: ui.Cmds<Msg>)
         .OpenFolder => try { FileManager.open_folder(path)? } catch { NotShown { why } => s.notice = "Could not open $path. $why" }
         .PointAt => try { FileManager.point_at(path)? } catch { NotShown { why } => s.notice = "Could not show $path. $why" }
         .CopyPath => s.to_copy = .Some(path)
-        .ToBin => {}
+        .ToBin => if s.why_item_stays(id) is .None {
+            let node = s.scan.tree.nodes[id.to_u64()]
+            s.asked = .Some(Asked { id, name: node.name.clone(), path, folder: node.kind == .Dir, size: node.size, files: node.files, since: std.sys.Clock.now() })
+        }
     }
+}
+
+/// Moves the item the person said yes to. `move_to_bin` checks everything again first.
+priv fn move_asked(mut s: State, move asked: Asked) needs { Trash, std.sys.Fs, std.sys.Clock } {
+    if std.sys.Clock.now() - asked.since < READ_NS {
+        // The second click of a double click on the menu is no answer.
+        s.asked = .Some(move asked)
+        return
+    }
+    let still_that = !s.scanning && s.scan.tree.chain(asked.id)[0] == ROOT && s.scan.tree.path(asked.id) == asked.path
+    let fate = try {
+        if !still_that { fail NotMoved { why: "The scan changed. Try again." } }
+        move_to_bin(asked.path, asked.folder, s.scan.tree.nodes[0].name)?
+    } catch {
+        NotMoved { why } => {
+            s.notice = "${ui.tokens.fit(asked.name, 50, .Middle)} was not moved. $why"
+            return
+        }
+    }
+    forget(mut s, asked.id)
+    let name = ui.tokens.fit(asked.name, 60, .Middle)
+    s.notice = match fate {
+        .InBin => "Moved $name to the Recycle Bin. Empty the bin to free ${show_size(asked.size)}."
+        .NotInBin => "$name is gone, but it did not arrive in the Recycle Bin. Windows may have deleted it for good."
+    }
+}
+
+/// Takes an item that is gone out of everything on screen.
+priv fn forget(mut s: State, id: u32) {
+    let up = s.scan.tree.parent(id) ?? ROOT
+    if s.scan.tree.chain(s.folder).contains(id) { s.folder = up }
+    s.selected = .None
+    s.hover = .None
+    let _ = s.scan.tree.remove(id)
+    s.biggest = []
+    s.biggest_run = 0
+    s.moved = true
+    s.rev += 1
 }
 
 /// Works out the rows of the open view once per finished scan, because it walks the whole tree.

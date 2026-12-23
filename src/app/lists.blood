@@ -96,8 +96,15 @@ priv fn paint_bar(mut v: ui.View<Msg>, at: ui.Rect, share: f32, color: ui.Color)
 pub fn draw_types(s: State, area: ui.Rect, mut v: ui.View<Msg>) {
     let total: u64 = 0
     for bytes in s.summary.by_type { total += bytes }
+    let about = if total == 0 {
+        "No files counted yet."
+    } else if s.moved {
+        "Everything the last scan found, by type of file. What you moved to the Recycle Bin since is still in these numbers."
+    } else {
+        "Everything in this scan, by type of file."
+    }
     v.col("types", ui.Box { w: .Fixed(area.w), h: .Fixed(area.h) }) { mut v =>
-        put_words(mut v, if total == 0 { "No files counted yet." } else { "Everything in this scan, by type of file." }, ui.Rect.new(0.0, 4.0, area.w, 18.0), ui.Font.sized(12.0, ui.FACE_REGULAR), INK_MUTED)
+        put_words(mut v, about, ui.Rect.new(0.0, 4.0, area.w, 18.0), ui.Font.sized(12.0, ui.FACE_REGULAR), INK_MUTED)
         fill(mut v, ui.Rect.new(0.0, ABOUT - 1.0, area.w, 1.0), rgb(RULE))
         if total == 0 { return }
         let x: f32 = 0.0
