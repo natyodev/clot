@@ -49,7 +49,14 @@ priv fn Reader.record(mut r: Reader, at: u64, l: Layout) -> Option<u64> needs { 
     if open_record(mut r.buf.slice_mut(0, r.buf.len()), from, l.record) { .Some(from) } else { .None }
 }
 
-priv struct Table { runs: Vec<Run>, bytes: u64, used: Vec<u8> }
+priv struct Table {
+    runs: Vec<Run> = []
+    bytes: u64 = 0
+    /// One bit per record that is in use. Empty when that is unknown.
+    used: Vec<u8> = []
+    used_runs: Vec<Run> = []
+    used_bytes: u64 = 0
+}
 
 /// A stretch of the table to read: its first record, and where it is on the drive.
 @derive(Copy)
@@ -78,9 +85,7 @@ priv fn find_table(mut r: Reader) -> Option<(Layout, Table)> needs { Volume } {
     let at = r.record(l.table, l) ?? { return .None }
     // A copy, because following the list reads other records into the same memory.
     let first: Vec<u8> = [r.buf[i] for i in at..at + l.record]
-    let t = Table { runs: [], bytes: 0, used: [] }
-    let used_runs: Vec<Run> = []
-    let used_bytes: u64 = 0
+    let t = Table {}
     let list: Vec<u8> = []
     let next = first_attr(first.view_of(), 0, l.record)
     while next is .Some(a) {
@@ -88,22 +93,22 @@ priv fn find_table(mut r: Reader) -> Option<(Layout, Table)> needs { Volume } {
             t.runs = a.runs(first.view_of(), l.cluster) ?? { return .None }
             t.bytes = std.bytes.load_u64_le(first.view_of(), a.at + 48)
         } else if a.kind == ATTR_BITMAP && a.outside {
-            used_runs = a.runs(first.view_of(), l.cluster) ?? { return .None }
-            used_bytes = std.bytes.load_u64_le(first.view_of(), a.at + 48)
+            t.used_runs = a.runs(first.view_of(), l.cluster) ?? { return .None }
+            t.used_bytes = std.bytes.load_u64_le(first.view_of(), a.at + 48)
         } else if a.kind == ATTR_LIST {
             list = read_contents(mut r, first.view_of(), a, l) ?? { return .None }
         }
         next = next_attr(first.view_of(), a, 0, l.record)
     }
-    if !follow_list(mut r, l, list, mut t.runs, mut used_runs) || !covers(t.runs, t.bytes) { return .None }
-    if used_bytes >= t.bytes / l.record / 8 && used_bytes < 1 << 32 && covers(used_runs, used_bytes) {
-        t.used = read_runs(mut r, used_runs, used_bytes, l) ?? []
+    if !follow_list(mut r, l, list, mut t) || !covers(t.runs, t.bytes) { return .None }
+    if t.used_bytes >= t.bytes / l.record / 8 && t.used_bytes < 1 << 32 && covers(t.used_runs, t.used_bytes) {
+        t.used = read_runs(mut r, t.used_runs, t.used_bytes, l) ?? []
     }
     .Some((l, t))
 }
 
 /// A table in very many parts lists the rest of them in records of its own.
-priv fn follow_list(mut r: Reader, l: Layout, list: Vec<u8>, mut table: Vec<Run>, mut used: Vec<Run>) -> bool needs { Volume } {
+priv fn follow_list(mut r: Reader, l: Layout, list: Vec<u8>, mut t: Table) -> bool needs { Volume } {
     let at: u64 = 0
     let done: Vec<u64> = [0]
     while at + 26 <= list.len() {
@@ -113,22 +118,26 @@ priv fn follow_list(mut r: Reader, l: Layout, list: Vec<u8>, mut table: Vec<Run>
         if len < 26 { return false }
         if (kind == ATTR_DATA || kind == ATTR_BITMAP) && !done.contains(record) {
             done.push(record)
-            let place = find_in(table, record * l.record) ?? { return false }
+            let place = find_in(t.runs, record * l.record) ?? { return false }
             let from = r.record(place, l) ?? { return false }
             let next = first_attr(r.buf.view_of(), from, l.record)
             while next is .Some(a) {
                 if a.kind == ATTR_DATA && !a.named {
-                    table.append_copy(a.runs(r.buf.view_of(), l.cluster) ?? { return false })
-                } else if a.kind == ATTR_BITMAP {
-                    used.append_copy(a.runs(r.buf.view_of(), l.cluster) ?? { return false })
+                    t.runs.append_copy(a.runs(r.buf.view_of(), l.cluster) ?? { return false })
+                } else if a.kind == ATTR_BITMAP && a.outside {
+                    t.used_runs.append_copy(a.runs(r.buf.view_of(), l.cluster) ?? { return false })
+                    // Only the first part of the contents says how long all of it is.
+                    if std.bytes.load_u64_le(r.buf.view_of(), a.at + 16) == 0 {
+                        t.used_bytes = std.bytes.load_u64_le(r.buf.view_of(), a.at + 48)
+                    }
                 }
                 next = next_attr(r.buf.view_of(), a, from, l.record)
             }
         }
         at += len
     }
-    table.sort_by { a, b => a.from.cmp(b.from) }
-    used.sort_by { a, b => a.from.cmp(b.from) }
+    t.runs.sort_by { a, b => a.from.cmp(b.from) }
+    t.used_runs.sort_by { a, b => a.from.cmp(b.from) }
     true
 }
 

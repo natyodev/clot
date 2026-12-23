@@ -192,7 +192,8 @@ pub const NO_RECORD: u32 = 4_294_967_295
 pub fn read_entry(buf: [u8], at: u64, number: u32, l: Layout, mut out: Batch) {
     let flags = std.bytes.load_u16_le(buf, at + 22)
     if flags & IN_USE == 0 { return }
-    let base = std.bytes.load_u64_le(buf, at + 32) & 0xFFFF_FFFF_FFFF
+    // Not only its number, because the table itself is number 0.
+    let owner = std.bytes.load_u64_le(buf, at + 32)
     let e = Entry { record: number, folder: flags & IS_FOLDER != 0 }
     let overflowed = false
     let link = false
@@ -207,7 +208,8 @@ pub fn read_entry(buf: [u8], at: u64, number: u32, l: Layout, mut out: Batch) {
         }
         next = next_attr(buf, a, at, l.record)
     }
-    if base != 0 {
+    if owner != 0 {
+        let base = owner & 0xFFFF_FFFF_FFFF
         if base >= NO_RECORD.to_u64() { return }
         e.record = base.to_u32()
         out.rest.push(move e)

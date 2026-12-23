@@ -1,15 +1,16 @@
 namespace clot
 
-/// How a made-up drive is laid out.
+/// How a made-up drive is laid out. `spread` keeps the list of used records in a record of its own,
+/// as drives do once their table is in many parts.
 @derive(Copy)
-priv struct Shape { sector: u64, cluster: u64, record: u64, listed: bool }
+priv struct Shape { sector: u64, cluster: u64, record: u64, listed: bool, spread: bool = false }
 
 /// The handle a test drive is opened with says which of these it is.
 priv const SHAPES: [Shape; 5] = [
     Shape { sector: 512, cluster: 4096, record: 1024, listed: true },
-    Shape { sector: 4096, cluster: 4096, record: 4096, listed: true },
+    Shape { sector: 4096, cluster: 4096, record: 4096, listed: true, spread: true },
     Shape { sector: 512, cluster: 16_384, record: 1024, listed: true },
-    Shape { sector: 512, cluster: 1024, record: 1024, listed: false },
+    Shape { sector: 512, cluster: 1024, record: 1024, listed: false, spread: true },
     Shape { sector: 512, cluster: 512, record: 1024, listed: true },
 ]
 
@@ -113,7 +114,17 @@ priv fn make_volume(shape: Shape) -> Vec<u8> {
     let bytes = RECORDS * shape.record
     let runs: Vec<(i64, u64)> = [(first.to_i64(), half), (second.to_i64(), half)]
     let p = Places { first: first * c, second: second * c, bits: bits * c, record: shape.record }
-    p.put(mut drive, 0, 1, 0, [name_attr(5, "$$MFT", 3), data_attr(ATTR_DATA, 0, bytes, runs), data_attr(ATTR_BITMAP, 0, RECORDS / 8, [(bits.to_i64(), 1)])])
+    let used = data_attr(ATTR_BITMAP, 0, RECORDS / 8, [(bits.to_i64(), 1)])
+    if shape.spread {
+        let list: Vec<u8> = Vec.filled(32, 0u8)
+        put_at(mut list, 0, ATTR_BITMAP.to_u64(), 4)
+        put_at(mut list, 4, 32, 2)
+        put_at(mut list, 16, 30 | 1 << 48, 8)
+        p.put(mut drive, 0, 1, 0, [Attribute { kind: ATTR_LIST, body: list }, name_attr(5, "$$MFT", 3), data_attr(ATTR_DATA, 0, bytes, runs)])
+        p.put(mut drive, 30, 1, 1 << 48, [used])
+    } else {
+        p.put(mut drive, 0, 1, 0, [name_attr(5, "$$MFT", 3), data_attr(ATTR_DATA, 0, bytes, runs), used])
+    }
     p.put(mut drive, 5, 3, 0, [name_attr(5, ".", 3)])
     p.put(mut drive, 20, 3, 0, [name_attr(5, "Users", 3)])
     p.put(mut drive, 21, 1, 0, [name_attr(20, "disk.vhdx", 1), data_attr(ATTR_DATA, 0, 1 << 39, [(9000, 200), (0, 134_000), (500, 100)])])
@@ -194,7 +205,7 @@ test "a drive with clusters smaller than a record is read" {
     }
 }
 
-test "a table without a list of used records is read whole" {
+test "the list of used records is obeyed, and without one the table is read whole" {
     provide { std.sys.MemFs, PlainFolders, TestVolumes, std.tasks.PoolTasks } {
         std.sys.Fs.write("/3", make_volume(SHAPES[3]))?
         // An all-zero list claims nothing is in use, so nothing but the top folder is there.
