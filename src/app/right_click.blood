@@ -1,0 +1,21 @@
+/// How a right-click reaches the window. Blood's own Windows window passes on only the left
+/// button, so a layer for Windows says it with things the window does pass on: a hotkey number
+/// nobody can press, a move to the place that was clicked, and a second number.
+namespace clot
+
+/// The next move of the pointer is a right-click.
+pub const RIGHT_CLICK: u32 = 0x5C01
+/// The right-click is over, whether or not something was there.
+pub const RIGHT_CLICK_END: u32 = 0x5C02
+/// The Menu key of the keyboard.
+pub const MENU_KEY: u32 = 0x5C03
+
+pub shareable service RightClicks {
+    /// Starts passing on the right-clicks and Menu keys of this thread's windows.
+    fn listen()
+}
+
+/// For systems whose windows pass on right-clicks by themselves, or not at all yet.
+pub layer NativeRightClicks: RightClicks {
+    fn listen() {}
+}
