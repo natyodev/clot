@@ -5,6 +5,10 @@ const BATCH: u64 = 1000
 const SHOWN: u64 = 20
 
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
+    provide { PlainFolders } { run() }
+}
+
+priv fn run() -> u8 needs { Folders, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
     let args = std.os.args()
     let folder = if args.len() > 0 { args[0].clone() } else { "." }
     let started = std.sys.Clock.now()

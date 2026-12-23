@@ -1,0 +1,30 @@
+/// What is directly inside one folder. `PlainFolders` works everywhere; `WinFolders` also
+/// answers every size in the same trip.
+namespace clot
+
+pub struct Item {
+    pub name: str
+    pub kind: std.sys.FileKind
+    /// `.None` when the listing did not say, so the scan has to ask for this item.
+    pub size: Option<u64> = .None
+}
+
+pub struct Listing {
+    pub items: Vec<Item>
+    /// Items whose names are not valid text.
+    pub unreadable: u64 = 0
+}
+
+pub service Folders {
+    fn list(path: str) -> Listing fails { std.sys.IoError }
+}
+
+pub layer PlainFolders: Folders needs { std.sys.Fs } {
+    fn list(path: str) -> Listing fails { std.sys.IoError } {
+        let found = std.sys.Fs.list_lossless(path)?
+        Listing {
+            items: [Item { name: e.name.clone(), kind: e.kind } for e in found.entries],
+            unreadable: found.invalid.len(),
+        }
+    }
+}

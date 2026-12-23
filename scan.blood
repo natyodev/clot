@@ -13,7 +13,7 @@ pub struct Scan {
     /// The folder being read, and how far through its entries the scan is.
     priv folder: u32 = ROOT
     priv folder_path: str = ""
-    priv entries: Vec<std.sys.DirEntry> = []
+    priv items: Vec<Item> = []
     priv at: u64 = 0
     priv small_size: u64 = 0
     priv small_files: u64 = 0
@@ -28,9 +28,9 @@ pub fn Scan.start(folder: str) -> Scan needs { std.sys.Fs } fails { std.sys.IoEr
 }
 
 /// Reads up to `batch` items. Answers `false` once there is nothing left to read.
-pub fn Scan.step(mut s: Scan, batch: u64) -> bool needs { std.sys.Fs } {
+pub fn Scan.step(mut s: Scan, batch: u64) -> bool needs { Folders, std.sys.Fs } {
     for _ in 0..batch {
-        if s.at < s.entries.len() {
+        if s.at < s.items.len() {
             scan_entry(mut s)
             s.at += 1
         } else {
@@ -47,17 +47,17 @@ priv fn finish_folder(mut s: Scan) {
     }
     s.small_size = 0
     s.small_files = 0
-    s.entries = []
+    s.items = []
     s.at = 0
 }
 
-priv fn open_next_folder(mut s: Scan) -> bool needs { std.sys.Fs } {
+priv fn open_next_folder(mut s: Scan) -> bool needs { Folders } {
     s.folder = s.todo.pop() ?? { return false }
     s.folder_path = s.tree.path(s.folder)
     try {
-        let std.os.DirListing { entries, invalid } = std.sys.Fs.list_lossless(s.folder_path)?
-        s.entries = move entries
-        s.unreadable += invalid.len()
+        let Listing { items, unreadable } = Folders.list(s.folder_path)?
+        s.items = move items
+        s.unreadable += unreadable
     } catch {
         std.sys.IoError { .. } => s.unreadable += 1
     }
@@ -65,30 +65,36 @@ priv fn open_next_folder(mut s: Scan) -> bool needs { std.sys.Fs } {
 }
 
 priv fn scan_entry(mut s: Scan) needs { std.sys.Fs } {
-    let kind = s.entries[s.at].kind
-    if kind == .Symlink { s.links += 1 }
-    if kind == .Symlink || kind == .Other { return }
-    let name = s.entries[s.at].name.clone()
+    let name = s.items[s.at].name.clone()
+    match s.items[s.at].size {
+        .Some(size) => add_item(mut s, name, s.items[s.at].kind, size)
+        .None => ask_then_add(mut s, name)
+    }
+}
+
+/// For listings that give no sizes: asks for this one item, and which drive it is on.
+priv fn ask_then_add(mut s: Scan, name: str) needs { std.sys.Fs } {
     let st = try { std.sys.Fs.stat(std.path.join(s.folder_path, name))? } catch {
         std.sys.IoError { .. } => {
             s.unreadable += 1
             return
         }
     }
-    match st.kind {
-        .Dir => {
-            // Windows answers drive 0 for a folder it denies access to, which says nothing.
-            if st.dev != 0 && st.dev != s.drive {
-                s.other_drives += 1
-            } else {
-                s.todo.push(s.tree.add_dir(s.folder, name))
-            }
-        }
+    if st.kind == .Dir && st.dev != s.drive {
+        s.other_drives += 1
+    } else {
+        add_item(mut s, name, st.kind, st.len)
+    }
+}
+
+priv fn add_item(mut s: Scan, name: str, kind: std.sys.FileKind, size: u64) {
+    match kind {
+        .Dir => s.todo.push(s.tree.add_dir(s.folder, name))
         .File => {
-            if st.len >= BIG_FILE {
-                let _ = s.tree.add_file(s.folder, name, st.len)
+            if size >= BIG_FILE {
+                let _ = s.tree.add_file(s.folder, name, size)
             } else {
-                s.small_size += st.len
+                s.small_size += size
                 s.small_files += 1
             }
         }
