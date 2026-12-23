@@ -1,0 +1,7 @@
+namespace clot
+
+test "Clot asks for more rights only when it is opened without them, and only once" {
+    let none: Vec<str> = []
+    assert should_ask(none, false) && !should_ask(none, true)
+    for word in [ASKED, UNINSTALL_HERE, "--list"] { assert !should_ask([word.clone()], false) }
+}
