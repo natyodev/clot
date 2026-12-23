@@ -9,7 +9,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Cloc
     if std.os.target() is .Windows {
         provide { std.tasks.PoolTasks, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, WinSys, WinFolders, WinDrive, WinVolume, WinMessages, WinRightClicks, WinRun, WinFileManager, WinShell, WinTrash, WinRegistry, WinRights, WinUninstaller, WinIcons, WinAppIcon } { run() }
     } else if std.os.target() is .MacOs {
-        provide { std.tasks.PoolTasks, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, MacSys, MacSearch, MacFolders, NoVolume, NativeRightClicks, NoFileManager, NoTrash, NoUninstaller, NativeAppIcon } { run() }
+        provide { std.tasks.PoolTasks, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, MacSys, MacSearch, MacFolders, NoVolume, MacClicks, MacRightClicks, MacKit, MacFinder, MacTrash, MacUninstaller, NativeAppIcon } { run() }
     } else {
         provide { std.tasks.PoolTasks, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, PlainFolders, NoVolume, NativeRightClicks, NoFileManager, NoTrash, NoUninstaller, NativeAppIcon } { run() }
     }

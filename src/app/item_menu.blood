@@ -17,13 +17,13 @@ pub struct ItemMenu {
     pub x: f32
     pub y: f32
     pub row: u32 = 0
-    /// Why the item cannot go to the Recycle Bin, or nothing when it can.
+    /// Why the item cannot go to the bin, or nothing when it can.
     pub why: str = ""
     /// What can uninstall the app the item is, or is in.
     pub offer: Offer = .Nothing
 }
 
-/// What the menu of an item offers. Moving to the Recycle Bin is always last.
+/// What the menu of an item offers. Moving to the bin is always last.
 pub fn State.actions(s: State, menu: ItemMenu) -> Vec<Action> {
     let kind = s.scan.tree.nodes[menu.id.to_u64()].kind
     let out: Vec<Action> = match kind {
@@ -53,12 +53,12 @@ priv fn action_label(action: Action, kind: NodeKind, offer: Offer) -> str {
     match action {
         .ZoomIn => "Zoom in"
         .ScanOnly => "Scan only this folder"
-        .OpenFolder => if kind == .SmallFiles { "Open their folder" } else { "Open in File Explorer" }
-        .PointAt => "Show in File Explorer"
+        .OpenFolder => if kind == .SmallFiles { "Open their folder" } else { "Open in ${finder_name()}" }
+        .PointAt => "Show in ${finder_name()}"
         .CopyPath => if kind == .SmallFiles { "Copy the folder's path" } else { "Copy path" }
         .Uninstall => if offer is .App(app) { "Uninstall ${ui.tokens.fit(app.name, 20, .Middle)}..." } else { "Uninstall..." }
         .AppsList => "Uninstall in Windows Apps..."
-        .ToBin => "Move to Recycle Bin..."
+        .ToBin => "Move to ${bin_name()}..."
     }
 }
 
@@ -71,7 +71,7 @@ pub fn draw_item_menu(s: State, mut v: ui.View<Msg>) {
     let h = PAD * 2.0 + NAME_H + ACTION_H * actions.len().to_f32() + LINE_H * (if has_big { 2.0 } else { 1.0 }) + if menu.why == "" { 0.0 } else { WHY_H }
     v.stack("item_menu", ui.Box { style: v.style(ui.Style { overlay: true, blocks_input: true }), ..ui.Box.fill() }) { mut v =>
         v.key(ui.KeyIn.Escape, ui.Mods {}, .CloseItem)
-        v.key(ui.KeyIn.Hotkey { id: RIGHT_CLICK }, ui.Mods {}, .CloseItem)
+        v.key(click_key(RIGHT_CLICK), ui.Mods {}, .CloseItem)
         v.key(ui.KeyIn.Down, ui.Mods {}, .ItemRow((menu.row + 1) % choices))
         v.key(ui.KeyIn.Up, ui.Mods {}, .ItemRow((menu.row + choices - 1) % choices))
         v.key(ui.KeyIn.Enter, ui.Mods {}, .Do(actions[menu.row.to_u64()]))

@@ -61,7 +61,7 @@ test "the button moves the item, and the map, the list and the totals follow" {
         let rev = screen.app.s.rev
         screen.input(.Activate { id: answer("move") })
         assert !std.sys.Fs.exists("/drive/work")? && std.sys.Fs.exists("/bin-of-test/item/deep/data.zip")?
-        assert screen.app.s.notice == "Moved work to the Recycle Bin. Empty the bin to free 683.6 KB."
+        assert screen.app.s.notice == if on_mac() { "Moved work to the Trash. Empty it to free 700.0 KB." } else { "Moved work to the Recycle Bin. Empty the bin to free 683.6 KB." }
         assert screen.app.s.scan.tree.nodes[0].size == 300_000 && screen.app.s.scan.tree.nodes[0].files == 1
         assert screen.app.s.folder == ROOT && screen.app.s.selected is .None && screen.app.s.biggest.len() == 0
         assert screen.app.s.rev > rev && screen.app.s.moved && screen.app.s.asked is .None
@@ -198,5 +198,27 @@ test "a double click does not start an uninstaller, and a scan offers none" {
         screen.app.s.scanning = true
         tell(mut screen.app.s, .OpenItem(bin, 1.0, 1.0))
         assert screen.app.s.item_menu is .Some(menu) && menu.offer is .Nothing
+    }
+}
+
+test "a Mac app is uninstalled by moving all of it to the Trash, after the same question" {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash, SomeApps } {
+        std.sys.Clock.Test.set_step(std.time.millis(1))
+        std.sys.Fs.make_dir_all("/Applications/Notes.app/Contents")?
+        std.sys.Fs.write("/Applications/Notes.app/Contents/notes", [1u8 for _ in 0..2_000_000])?
+        let screen = Screen.open(scanned("/"))
+        tell(mut screen.app.s, .OpenItem(find(screen.app.s, "/Applications/Notes.app/Contents"), 100.0, 200.0))
+        screen.show()
+        screen.choose(.Uninstall)
+        assert screen.app.s.leaving is .Some(leaving) && leaving.app.name == "Notes" && leaving.what.path == "/Applications/Notes.app"
+        // The second click of a double click is no answer.
+        tell(mut screen.app.s, .UninstallNow)
+        assert std.sys.Fs.exists("/Applications/Notes.app")?
+        std.sys.Clock.Test.advance(std.time.seconds(2))
+        screen.show()
+        screen.input(.Activate { id: answer("move") })
+        assert !std.sys.Fs.exists("/Applications/Notes.app")? && std.sys.Fs.exists("/bin-of-test/item/Contents/notes")?
+        assert screen.app.s.leaving is .None && screen.app.s.scan.tree.find_folder("/Applications/Notes.app") is .None
+        assert !std.sys.Fs.exists("/started")?
     }
 }

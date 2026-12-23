@@ -1,0 +1,32 @@
+/// Shows items in Finder. It is asked to show them, never to open them, because opening an app
+/// would start it.
+namespace clot
+
+pub layer MacFinder: FileManager needs { MacKit, std.sys.Fs } {
+    fn open_folder(path: str) fails { NotShown } {
+        let kind = try { std.sys.Fs.stat(path)?.kind } catch { std.sys.IoError { .. } => .Other }
+        if kind != .Dir { fail NotShown { why: "It is not there any more, or is not a folder." } }
+        // An app is a folder too, but Finder cannot show what is in it.
+        if is_mac_app(path) { show_in_finder(path, "")? } else { show_in_finder("", path)? }
+    }
+    fn point_at(path: str) fails { NotShown } { show_in_finder(path, "")? }
+}
+
+/// Selects `item`, or shows what is in `folder` when there is no item.
+priv fn show_in_finder(item: str, folder: str) needs { MacKit } fails { NotShown } {
+    let shown = in_pool<bool>(|| -> bool {
+        if std.os.target() is .MacOs {
+            let .Some(finder) = MacKit.workspace(MacKit.workspace_class()) else { return false }
+            let .Some(root) = mac_string(folder) else { return false }
+            let selected: Option<MacObject> = .None
+            if item != "" {
+                selected = mac_string(item)
+                if selected is .None { return false }
+            }
+            MacKit.show_in_finder(finder, selected, root)
+        } else {
+            false
+        }
+    })
+    if !shown { fail NotShown { why: "Finder could not show it." } }
+}

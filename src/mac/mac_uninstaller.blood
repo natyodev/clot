@@ -1,0 +1,30 @@
+/// Uninstalling on a Mac. An app is one item, and moving it to the Trash is all there is to it,
+/// so the only uninstaller to start is Steam's, for its games.
+namespace clot
+
+pub layer MacUninstaller: Uninstaller needs { MacKit } {
+    fn works() -> bool { true }
+    fn installed() -> Vec<Installed> { [] }
+    fn knows(_id: str) -> bool { false }
+    fn start(id: str) fails { NotStarted } {
+        let number = if id.starts_with("steam:") { id["steam:".len()..].clone() } else { "" }
+        if !is_number(number) { fail NotStarted { why: "It has no uninstaller." } }
+        if !open_link("steam://uninstall/$number") { fail NotStarted { why: "Steam did not open." } }
+    }
+    fn start_here(_id: str) fails { NotStarted } { fail NotStarted { why: "Not on a Mac." } }
+    fn show_list() fails { NotStarted } { fail NotStarted { why: "A Mac has no such list." } }
+}
+
+/// Opens a link with the app it belongs to.
+priv fn open_link(link: str) -> bool needs { MacKit } {
+    in_pool<bool>(|| -> bool {
+        if std.os.target() is .MacOs {
+            let .Some(workspace) = MacKit.workspace(MacKit.workspace_class()) else { return false }
+            let .Some(text) = mac_string(link) else { return false }
+            let .Some(url) = MacKit.url(MacKit.url_class(), text) else { return false }
+            MacKit.open_url(workspace, url)
+        } else {
+            false
+        }
+    })
+}

@@ -1,4 +1,4 @@
-/// The questions before anything moves to the Recycle Bin or is uninstalled. They look like
+/// The questions before anything moves to the bin or is uninstalled. They look like
 /// nothing else in Clot: bone white, between black and yellow stripes.
 namespace clot
 
@@ -46,11 +46,17 @@ priv struct Question {
 
 pub fn draw_confirm(s: State, mut v: ui.View<Msg>) {
     if s.asked is .Some(asked) {
-        let red: Vec<str> = if is_installed(asked.path) { ["This belongs to an installed program.", "Uninstalling it, from its menu or in Windows Settings, is the cleaner way."] } else { [] }
+        let red: Vec<str> = if is_installed(asked.path) { ["This belongs to an installed program.", if on_mac() { "Uninstalling the whole app, from its menu, is the cleaner way." } else { "Uninstalling it, from its menu or in Windows Settings, is the cleaner way." }] } else { [] }
         draw_question(mut v, asked, Question {
-            ask: "Move this to the Recycle Bin?", calm: "It stays in the Recycle Bin, and the space stays taken, until you empty the bin.", red, yes: "Move to Recycle Bin", go: .MoveNow
+            ask: "Move this to the ${bin_name()}?", calm: until_emptied(), red, yes: "Move to ${bin_name()}", go: .MoveNow
         })
     } else if s.leaving is .Some(leaving) {
+        if leaving.app.id == BY_TRASH {
+            return draw_question(mut v, leaving.what, Question {
+                ask: "Uninstall this?", calm: until_emptied()
+                red: ["Quit it first if it is open.", "Its settings and saved files stay in your Library folder."], yes: "Move to ${bin_name()}", go: .UninstallNow
+            })
+        }
         let steam = leaving.is_steam()
         draw_question(mut v, leaving.what, Question {
             ask: "Uninstall this?", calm: if steam { "Steam opens and asks once more." } else { "Its own uninstaller opens, and may ask more." }
@@ -58,6 +64,8 @@ pub fn draw_confirm(s: State, mut v: ui.View<Msg>) {
         })
     }
 }
+
+priv fn until_emptied() -> str { "It stays in the ${bin_name()}, and the space stays taken, until you empty ${if on_mac() { "it" } else { "the bin" }}." }
 
 priv fn draw_question(mut v: ui.View<Msg>, asked: Asked, q: Question) {
     let lines = in_lines(asked.path, ((PANEL_W - SIDE * 2.0 - 24.0) / (PATH_SIZE * MONO_LETTER)).to_u64())

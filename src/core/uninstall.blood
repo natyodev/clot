@@ -48,12 +48,15 @@ pub layer NoUninstaller: Uninstaller {
 
 /// Part of Steam that every game shares. Steam does not uninstall it.
 priv const STEAM_SHARED: str = "228980"
+/// The `id` of an app that is uninstalled by moving it to the Trash, as every app of a Mac is.
+pub const BY_TRASH: str = "trash"
 /// Far more than any of Steam's notes about a game takes.
 priv const LONGEST_NOTE: u64 = 65_536
 
 /// What can uninstall the app the item `id` is, or is in.
 pub fn find_uninstaller(t: Tree, id: u32) -> Offer needs { Uninstaller, std.sys.Fs } {
     if !Uninstaller.works() { return .Nothing }
+    if find_mac_app(t, id) is .Some(app) { return .App(move app) }
     let .Some(app) = t.app_around(id) else { return .Nothing }
     if t.steam_library(app.id) is .Some(library) {
         // Not in Steam's notes means Steam cannot uninstall it: often what an old game left behind.
@@ -63,6 +66,24 @@ pub fn find_uninstaller(t: Tree, id: u32) -> Offer needs { Uninstaller, std.sys.
     }
     pick_app(t, id, app, Uninstaller.installed())
 }
+
+/// The Mac app the item is, or is in. Only one in an `Applications` folder counts as installed.
+pub fn find_mac_app(t: Tree, id: u32) -> Option<Installed> {
+    let chain = t.chain(id)
+    for i in 1..chain.len() {
+        let folder = t.path(chain[i])
+        if t.nodes[chain[i].to_u64()].kind == .Dir && is_mac_app(folder) {
+            return if is_installed(folder) { .Some(Installed { name: app_title(t.nodes[chain[i].to_u64()].name), id: BY_TRASH, folder }) } else { .None }
+        }
+    }
+    .None
+}
+
+/// Whether a folder is a Mac app, by its name.
+pub fn is_mac_app(path: str) -> bool { path.starts_with("/") && std.text.ascii_lower_str(path).ends_with(".app") }
+
+/// `Notes` for `Notes.app`.
+priv fn app_title(name: str) -> str { name[0..name.len() - ".app".len()].clone() }
 
 /// The one app that is around the item, or the only one in its app folder. Never a guess.
 pub fn pick_app(t: Tree, id: u32, app: AppFolder, all: Vec<Installed>) -> Offer {

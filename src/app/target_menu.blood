@@ -35,7 +35,7 @@ pub fn draw_menu(s: State, x: f32, y: f32, w: f32, mut v: ui.View<Msg>) {
     let veil = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x000000, 0.35)) })
     v.stack("menu", ui.Box { style: veil, ..ui.Box.fill() }) { mut v =>
         v.key(ui.KeyIn.Escape, ui.Mods {}, .Menu)
-        v.key(ui.KeyIn.Hotkey { id: RIGHT_CLICK }, ui.Mods {}, .Menu)
+        v.key(click_key(RIGHT_CLICK), ui.Mods {}, .Menu)
         v.key(ui.KeyIn.Down, ui.Mods {}, .Highlight((at + 1) % rows))
         v.key(ui.KeyIn.Up, ui.Mods {}, .Highlight((at + rows - 1) % rows))
         v.key(ui.KeyIn.Enter, ui.Mods {}, .Scan(at))
@@ -55,7 +55,7 @@ pub fn draw_menu(s: State, x: f32, y: f32, w: f32, mut v: ui.View<Msg>) {
                 v.spacer("gap", .Fill, .Fixed(4.0))
                 rule(mut v, "line")
                 v.spacer("gap2", .Fill, .Fixed(4.0))
-                draw_menu_row(mut v, "item${rows - 1}", rows - 1 == at, "Browse...", "Ctrl+O", .Scan(rows - 1))
+                draw_menu_row(mut v, "item${rows - 1}", rows - 1 == at, "Browse...", if on_mac() { "Cmd+O" } else { "Ctrl+O" }, .Scan(rows - 1))
             }
         }
     }

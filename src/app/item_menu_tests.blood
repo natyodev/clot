@@ -6,11 +6,11 @@ layer NotingFiles: FileManager needs { std.sys.Fs } {
     fn point_at(path: str) fails { NotShown } { try { std.sys.write_text("/shown", "item $path")? } catch { std.sys.IoError { .. } => fail NotShown { why: "No." } } }
 }
 
-/// A right-click as it comes from Windows: a hotkey, a move to the place, and a second hotkey.
+/// A right-click as the system's layer sends it: a key, a move to the place, and a second key.
 fn Screen.right_click(mut screen: Screen, x: f32, y: f32) needs { Folders, Volume, FileManager, Uninstaller, Trash, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ui.desktop.Host } {
-    screen.input(.Key { key: .Hotkey { id: RIGHT_CLICK } })
+    screen.input(.Key { key: click_key(RIGHT_CLICK) })
     screen.input(.Move { x, y })
-    screen.input(.Key { key: .Hotkey { id: RIGHT_CLICK_END } })
+    screen.input(.Key { key: click_key(RIGHT_CLICK_END) })
 }
 
 fn Screen.press(mut screen: Screen, key: ui.KeyIn) needs { Folders, Volume, FileManager, Uninstaller, Trash, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ui.desktop.Host } { screen.input(.Key { key }) }
@@ -73,7 +73,7 @@ test "arrow keys and Enter choose from the item menu, and Escape only closes it"
         make_drive()?
         let screen = Screen.open(scanned("/drive"))
         let work = find(screen.app.s, "/drive/work")
-        for open in [ui.Input.Key { key: .Hotkey { id: MENU_KEY } }, ui.Input.Key { key: .F { n: 10 }, mods: ui.Mods { shift: true } }] {
+        for open in [ui.Input.Key { key: click_key(MENU_KEY) }, ui.Input.Key { key: .F { n: 10 }, mods: ui.Mods { shift: true } }] {
             tell(mut screen.app.s, .Clear)
             screen.show()
             screen.input(open)

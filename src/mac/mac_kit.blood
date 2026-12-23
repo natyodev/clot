@@ -1,0 +1,111 @@
+/// The few calls into macOS's own Objective-C code that Clot needs. Blood has a package for this,
+/// `objc`, but version 0.0.19 of it does not pass `blood check` when a program uses it.
+namespace clot
+
+@derive(Copy)
+@repr(transparent) priv struct MacClass { priv raw: u64 }
+
+/// An object of macOS. Only used inside `in_pool`, which lets go of it.
+@derive(Copy)
+@repr(transparent) priv struct MacObject { priv raw: u64 }
+
+/// A place in a window, counted from its bottom left.
+@derive(Copy)
+@repr(C) priv struct MacPoint { x: f64, y: f64 }
+
+priv shareable extern service MacKit {
+    @target(os = "macos")
+    priv fn open_pool() -> u64 = "objc_autoreleasePoolPush";
+    @target(os = "macos")
+    priv fn empty_pool(pool: u64) = "objc_autoreleasePoolPop";
+
+    @target(os = "macos")
+    @objc_class("NSString")
+    priv fn string_class() -> MacClass;
+    @target(os = "macos")
+    @objc("stringWithUTF8String:")
+    priv fn string(cls: MacClass, @ptr text: [u8]) -> Option<MacObject>;
+    @target(os = "macos")
+    @objc("UTF8String")
+    priv fn text_of(string: MacObject) -> Option<str>;
+
+    @target(os = "macos")
+    @objc_class("NSURL")
+    priv fn url_class() -> MacClass;
+    @target(os = "macos")
+    @objc("fileURLWithPath:")
+    priv fn file_url(cls: MacClass, path: MacObject) -> Option<MacObject>;
+    @target(os = "macos")
+    @objc("URLWithString:")
+    priv fn url(cls: MacClass, text: MacObject) -> Option<MacObject>;
+    @target(os = "macos")
+    @objc("path")
+    priv fn path_of(url: MacObject) -> Option<MacObject>;
+
+    @target(os = "macos")
+    @objc_class("NSWorkspace")
+    priv fn workspace_class() -> MacClass;
+    @target(os = "macos")
+    @objc("sharedWorkspace")
+    priv fn workspace(cls: MacClass) -> Option<MacObject>;
+    @target(os = "macos")
+    @objc("selectFile:inFileViewerRootedAtPath:")
+    priv fn show_in_finder(workspace: MacObject, item: Option<MacObject>, folder: MacObject) -> bool;
+    @target(os = "macos")
+    @objc("openURL:")
+    priv fn open_url(workspace: MacObject, url: MacObject) -> bool;
+    @target(os = "macos")
+    @objc("runningApplications")
+    priv fn running(workspace: MacObject) -> Option<MacObject>;
+    @target(os = "macos")
+    @objc("bundleURL")
+    priv fn bundle_url(app: MacObject) -> Option<MacObject>;
+    @target(os = "macos")
+    @objc("count")
+    priv fn count(list: MacObject) -> u64;
+    @target(os = "macos")
+    @objc("objectAtIndex:")
+    priv fn item_at(list: MacObject, i: u64) -> Option<MacObject>;
+
+    @target(os = "macos")
+    @objc_class("NSFileManager")
+    priv fn files_class() -> MacClass;
+    @target(os = "macos")
+    @objc("defaultManager")
+    priv fn files(cls: MacClass) -> Option<MacObject>;
+    @target(os = "macos")
+    @objc("trashItemAtURL:resultingItemURL:error:")
+    priv fn trash(files: MacObject, item: MacObject, mut now_at: Option<MacObject>, mut wrong: Option<MacObject>) -> bool;
+    @target(os = "macos")
+    @objc("localizedDescription")
+    priv fn description(wrong: MacObject) -> Option<MacObject>;
+}
+
+/// Runs `work`, and then lets go of every object macOS handed out meanwhile.
+priv fn in_pool<R>(work: || -> R) -> R needs { MacKit } {
+    if std.os.target() is .MacOs {
+        let pool = MacKit.open_pool()
+        defer MacKit.empty_pool(pool)
+        work()
+    } else {
+        work()
+    }
+}
+
+/// `text` as macOS wants it, or `.None` when there is a zero in it.
+priv fn mac_string(text: str) -> Option<MacObject> needs { MacKit } {
+    if std.os.target() is .MacOs {
+        let bytes: Vec<u8> = [b for b in std.bytes.of_str(text)]
+        if bytes.contains(0) { return .None }
+        bytes.push(0)
+        MacKit.string(MacKit.string_class(), bytes.view_of())
+    } else {
+        .None
+    }
+}
+
+/// The text of what macOS answered, or nothing.
+priv fn text_from(string: Option<MacObject>) -> str needs { MacKit } {
+    if std.os.target() is .MacOs { if string is .Some(s) { return MacKit.text_of(s) ?? "" } }
+    ""
+}

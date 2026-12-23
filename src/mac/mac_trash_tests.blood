@@ -1,0 +1,32 @@
+namespace clot
+
+/// Why an item did not get into the Trash, or nothing when it did.
+priv fn moved(path: str, folder: bool, scanned: str) -> str needs { Trash, std.sys.Fs } {
+    try { if move_to_bin(path, folder, scanned)? == .InBin { "" } else { "Not in the Trash." } } catch { NotMoved { why } => why }
+}
+
+/// The one test that uses the real Trash. It moves only a small file and a folder it made itself,
+/// and only when it is asked to, because it leaves them in the Trash.
+test "what a test made itself moves to the real Trash" {
+    provide { std.sys.Host, MacKit, MacTrash } {
+        if std.os.target() is .MacOs {
+            let asked = std.sys.Env.var("CLOT_TRY_TRASH") ?? ""
+            if asked == "" { return }
+            let folder = "$asked/clot trash test"
+            std.sys.Fs.make_dir_all("$folder/inner")?
+            std.sys.Fs.write("$folder/inner/a", [1u8, 2])?
+            std.sys.Fs.write("$asked/clot trash test.txt", [1u8])?
+            std.sys.Fs.symlink("$folder/inner", "$asked/clot trash link")?
+            assert why_not_bin(asked, true, asked) is .Some(_)
+            assert why_not_bin("$asked/clot trash link", true, asked) is .Some(_)
+            assert moved(folder, true, asked) == ""
+            assert moved("$asked/clot trash test.txt", false, asked) == ""
+            assert !std.sys.Fs.exists(folder)?
+            assert std.sys.Fs.list(asked)?.len() == 1
+        }
+    }
+}
+
+test "a Mac keeps the folders macOS and its people need" {
+    provide { std.sys.MemFs, MacKit, std.sys.Env.Empty, MacTrash } { assert Trash.keep().folders.len() == 0 }
+}

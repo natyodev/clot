@@ -31,11 +31,11 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         if s.menu is .None && s.item_menu is .None && s.asked is .None && s.leaving is .None {
             v.key(ui.KeyIn.Backspace, ui.Mods {}, .Up)
             v.key(ui.KeyIn.Escape, ui.Mods {}, .Clear)
-            v.key(ui.KeyIn.Hotkey { id: RIGHT_CLICK }, ui.Mods {}, .Aim(true))
-            v.key(ui.KeyIn.Hotkey { id: MENU_KEY }, ui.Mods {}, .MenuKey)
+            v.key(click_key(RIGHT_CLICK), ui.Mods {}, .Aim(true))
+            v.key(click_key(MENU_KEY), ui.Mods {}, .MenuKey)
             v.key(ui.KeyIn.F { n: 10 }, ui.Mods { shift: true }, .MenuKey)
         }
-        v.key(ui.KeyIn.Hotkey { id: RIGHT_CLICK_END }, ui.Mods {}, .Aim(false))
+        v.key(click_key(RIGHT_CLICK_END), ui.Mods {}, .Aim(false))
         v.col("page", ui.Box.fill()) { mut v =>
             draw_top(s, mut v)
             draw_band(s, mut v)

@@ -1,6 +1,6 @@
-/// How a right-click reaches the window. Blood's own Windows window passes on only the left
-/// button, so a layer for Windows says it with things the window does pass on: a hotkey number
-/// nobody can press, a move to the place that was clicked, and a second number.
+/// How a right-click reaches the window. Blood's own window passes on only the left button, so a
+/// layer for each system says it with things the window does pass on: a key nobody can press, a
+/// move to the place that was clicked, and a second key.
 namespace clot
 
 /// The next move of the pointer is a right-click.
@@ -9,6 +9,12 @@ pub const RIGHT_CLICK: u32 = 0x5C01
 pub const RIGHT_CLICK_END: u32 = 0x5C02
 /// The Menu key of the keyboard.
 pub const MENU_KEY: u32 = 0x5C03
+
+/// How the window hears about one of these: a hotkey, or on a Mac a letter no keyboard has.
+pub fn click_key(id: u32) -> ui.KeyIn { if on_mac() { .Char { ch: secret_letter(id) } } else { .Hotkey { id } } }
+
+/// From the part of Unicode that is never given a meaning.
+pub fn secret_letter(id: u32) -> u32 { 0xE000 + (id & 0xFF) }
 
 pub shareable service RightClicks {
     /// Starts passing on the right-clicks and Menu keys of this thread's windows.

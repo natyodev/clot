@@ -51,7 +51,7 @@ pub enum Msg {
     /// Does something with the item whose menu is open.
     Do(Action)
     HideNotice
-    /// Moves the item in question to the Recycle Bin. Only the button in the question sends this.
+    /// Moves the item in question to the bin. Only the button in the question sends this.
     MoveNow
     /// Starts the uninstaller in question. Only the button in the question sends this.
     UninstallNow
@@ -84,7 +84,7 @@ pub struct State {
     pub item_menu: Option<ItemMenu> = .None
     /// What just happened to an item, until the person has read it.
     pub notice: str = ""
-    /// The item that may go to the Recycle Bin, while the question is on screen.
+    /// The item that may go to the bin, while the question is on screen.
     pub asked: Option<Asked> = .None
     /// The app that may be uninstalled, while that question is on screen.
     pub leaving: Option<Leaving> = .None
@@ -233,10 +233,12 @@ priv fn open_item_menu(mut s: State, id: u32, x: f32, y: f32) needs { Uninstalle
     s.menu = .None
     s.selected = .Some(id)
     let offer: Offer = if s.scanning || s.scan.tree.chain(id)[0] != ROOT { .Nothing } else { find_uninstaller(s.scan.tree, id) }
+    // An app that is uninstalled by moving it has to be one that may move.
+    if offer is .App(app) && app.id == BY_TRASH && why_not_bin(app.folder, true, s.scan.tree.nodes[0].name) is .Some(_) { offer = .Nothing }
     s.item_menu = .Some(ItemMenu { id, x, y, why: s.why_item_stays(id) ?? "", offer: move offer })
 }
 
-/// Why this item cannot go to the Recycle Bin right now, or `.None` when it can.
+/// Why this item cannot go to the bin right now, or `.None` when it can.
 priv fn State.why_item_stays(s: State, id: u32) -> Option<str> needs { Trash, std.sys.Fs } {
     let t = s.scan.tree
     if s.scanning { return .Some("Wait until the scan is done.") }
@@ -290,16 +292,20 @@ priv fn move_asked(mut s: State, move asked: Asked) needs { Trash, std.sys.Fs, s
     forget(mut s, asked.id)
     let name = ui.tokens.fit(asked.name, 60, .Middle)
     s.notice = match fate {
-        .InBin => "Moved $name to the Recycle Bin. Empty the bin to free ${show_size(asked.size)}."
-        .NotInBin => "$name is gone, but it did not arrive in the Recycle Bin. Windows may have deleted it for good."
+        .InBin => "Moved $name to the ${bin_name()}. Empty ${if on_mac() { "it" } else { "the bin" }} to free ${show_size(asked.size)}."
+        .NotInBin => "$name is gone, but it did not arrive in the ${bin_name()}. ${if on_mac() { "macOS" } else { "Windows" }} may have deleted it for good."
     }
 }
 
 /// Starts the uninstaller the person said yes to. What it does then is between the two of them.
-priv fn uninstall(mut s: State, move leaving: Leaving, mut cmds: ui.Cmds<Msg>) needs { Uninstaller, std.sys.Clock } {
+priv fn uninstall(mut s: State, move leaving: Leaving, mut cmds: ui.Cmds<Msg>) needs { Uninstaller, Trash, std.sys.Fs, std.sys.Clock } {
     if std.sys.Clock.now() - leaving.what.since < READ_NS {
         s.leaving = .Some(move leaving)
         return
+    }
+    if leaving.app.id == BY_TRASH {
+        let Leaving { what, .. } = leaving
+        return move_asked(mut s, move what)
     }
     let name = ui.tokens.fit(leaving.app.name, 50, .Middle)
     try { Uninstaller.start(leaving.app.id)? } catch {
