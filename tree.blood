@@ -65,6 +65,27 @@ priv fn tree_add(mut t: Tree, parent: u32, name: str, kind: NodeKind, size: u64,
     id
 }
 
+/// Adds an item without telling the folders above it. `Tree.add_up` has to follow.
+pub fn Tree.link_item(mut t: Tree, parent: u32, name: str, kind: NodeKind, size: u64, files: u64) -> u32 {
+    let id = t.nodes.len().to_u32()
+    let next = t.nodes[parent.to_u64()].first_child
+    t.nodes.push(Node { name: name.clone(), kind, size, files, parent, first_child: NONE, next })
+    t.nodes[parent.to_u64()].first_child = id
+    id
+}
+
+/// Works out every folder's total. Items always come after the folder they are in.
+pub fn Tree.add_up(mut t: Tree) {
+    let i = t.nodes.len()
+    while i > 1 {
+        i -= 1
+        let up = t.nodes[i].parent
+        if up == NONE { continue }
+        t.nodes[up.to_u64()].size += t.nodes[i].size
+        t.nodes[up.to_u64()].files += t.nodes[i].files
+    }
+}
+
 /// Takes an item and everything inside it out of the tree. The root always stays.
 pub fn Tree.remove(mut t: Tree, id: u32) -> bool {
     let parent = t.nodes[id.to_u64()].parent
