@@ -17,7 +17,6 @@ priv const ROOM_FOR_GAUGE: f32 = 960.0
 /// The blood under the name, the one stain on the frame.
 priv const NAME_W: f32 = 40.0
 priv const NAME_RUNS: [Drip; 2] = [Drip { x: 7.0, half: 1.5, long: 12.0 }, Drip { x: 14.0, half: 1.25, long: 5.0 }]
-priv const WELCOME_W: f32 = 340.0
 priv const LEGEND_W: f32 = 96.0
 /// The line that says what happened to an item, while there is something to say.
 priv const NOTICE: f32 = 32.0
@@ -37,55 +36,17 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             v.key(ui.KeyIn.F { n: 10 }, ui.Mods { shift: true }, .MenuKey)
         }
         v.key(ui.KeyIn.Hotkey { id: RIGHT_CLICK_END }, ui.Mods {}, .Aim(false))
-        if s.has_folder() {
-            v.col("page", ui.Box.fill()) { mut v =>
-                draw_top(s, mut v)
-                draw_band(s, mut v)
-                draw_tabs(s, mut v)
-                draw_view(s, mut v)
-                draw_notice(s, mut v)
-                draw_bottom(s, mut v)
-            }
-            draw_menu(s, FIELD_X, (TOP + FIELD_H) / 2.0 + 2.0, 360.0, mut v)
-            draw_item_menu(s, mut v)
-            draw_confirm(s, mut v)
-        } else {
-            draw_welcome(s, mut v)
-            draw_menu(s, (v.width() - WELCOME_W) / 2.0, welcome_top(v.height()) + 100.0 + FIELD_H + 2.0, WELCOME_W, mut v)
+        v.col("page", ui.Box.fill()) { mut v =>
+            draw_top(s, mut v)
+            draw_band(s, mut v)
+            draw_tabs(s, mut v)
+            draw_view(s, mut v)
+            draw_notice(s, mut v)
+            draw_bottom(s, mut v)
         }
-    }
-}
-
-/// Where the text of the welcome screen starts.
-priv fn welcome_top(h: f32) -> f32 { std.f32.floor(h * 0.44) }
-
-/// Nothing but a thread of blood, the name it feeds, and what to scan.
-priv fn draw_welcome(s: State, mut v: ui.View<Msg>) {
-    let (w, h) = (v.width(), v.height())
-    let top = welcome_top(h)
-    let all = ui.Box { w: .Fixed(w), h: .Fixed(h) }
-    let fall = top - 62.0
-    v.stack("welcome", all) { mut v =>
-        v.col("drop", all) { mut v =>
-            fill(mut v, ui.Rect.new(std.f32.floor(w / 2.0) - 1.0, 0.0, 2.0, fall + 6.0), rgb(BLOOD))
-            let slices: Vec<ui.engine.TriInst> = []
-            push_drop(mut slices, w / 2.0, fall, 44.0)
-            v.tris(slices)
-        }
-        v.canvas("bead", ui.Size { w, h: fall }) { mut c, _ =>
-            c.line(ui.canvas.Pt.new(w / 2.0, 0.0), ui.canvas.Pt.new(w / 2.0, fall), ui.canvas.StrokeStyle {
-                width: 4.0, ink: rgb(BLOOD), s1: 0.04, caps: ui.CAP_ROUND, drift: .Slide { period_ns: 3_200_000_000 }
-            })
-        }
-        v.decorative()
-        v.col("text", ui.Box { align: .Center, pad: ui.Insets { top }, ..all }) { mut v =>
-            v.text_box("name", "CLOT", .Hug, .Fixed(44.0), words(mut v, 34.0, ui.FACE_BOLD, 0xffffff))
-            v.text_box("about", "See what is bleeding your drive dry of space.", .Hug, .Fixed(22.0), words(mut v, 14.0, ui.FACE_REGULAR, INK))
-            v.text_box("safe", "Clot only looks. Nothing moves to the Recycle Bin unless you say so.", .Hug, .Fixed(34.0), words(mut v, 13.0, ui.FACE_REGULAR, INK_MUTED))
-            draw_field(s, WELCOME_W, "Choose what to scan", mut v)
-            v.spacer("gap", .Fixed(1.0), .Fixed(12.0))
-            v.text_box("note", s.note, .Hug, .Hug, words(mut v, 13.0, ui.FACE_REGULAR, BLOOD_BRIGHT))
-        }
+        draw_menu(s, FIELD_X, (TOP + FIELD_H) / 2.0 + 2.0, 360.0, mut v)
+        draw_item_menu(s, mut v)
+        draw_confirm(s, mut v)
     }
 }
 
@@ -102,7 +63,7 @@ priv fn draw_top(s: State, mut v: ui.View<Msg>) {
     let tight = v.width() < NARROW
     v.row("top", ui.Box { h: .Fixed(TOP - 1.0), align: .Center, gap: 2.0, pad: ui.Insets { left: EDGE, right: EDGE - 6.0 } }) { mut v =>
         v.text_box("name", "CLOT", .Fixed(FIELD_X - EDGE - 2.0), .Hug, words(mut v, 15.0, ui.FACE_BOLD, 0xffffff))
-        draw_field(s, if tight { 210.0 } else { 280.0 }, "", mut v)
+        draw_field(s, if tight { 210.0 } else { 280.0 }, mut v)
         v.spacer("gap", .Fixed(6.0), .Fixed(1.0))
         let chain = s.scan.tree.chain(s.folder)
         // The way back up and the last few folders show; what is between them folds into dots.

@@ -57,7 +57,7 @@ pub enum Msg {
 }
 
 pub struct State {
-    /// Scanned when the window opens. Empty starts at the welcome screen instead.
+    /// Scanned when the window opens.
     pub home: str = ""
     pub summary: Summary = Summary {}
     /// The top folders of the drives in this computer.
@@ -66,7 +66,7 @@ pub struct State {
     pub recent: Vec<str> = []
     /// The chosen row of the menu of what to scan, while it is open.
     pub menu: Option<u32> = .None
-    pub scan: Scan = Scan.none()
+    pub scan: Scan = Scan.unread("", Drive {})
     pub scanning: bool = false
     /// Reads the drive's file table instead, while that works. Only administrators can on Windows.
     priv fast: Option<FastScan> = .None
@@ -114,8 +114,12 @@ priv const READ_NS: u64 = 500_000_000
 priv const KEY_MENU_X: f32 = 300.0
 priv const KEY_MENU_Y: f32 = 180.0
 
-/// Whether a folder has been chosen yet.
-pub fn State.has_folder(s: State) -> bool { s.scan.tree.nodes[0].name != "" }
+/// What the window shows first: the scan of `home`, just before it starts.
+pub fn State.opening(home: str) -> State needs { Folders } {
+    let scan = Scan.unread(home, Folders.drive(home))
+    let summary = Summary { progress: scan.progress() }
+    State { home: home.clone(), drives: Folders.drives(), scan: move scan, summary, scanning: true }
+}
 
 /// What the menu offers to scan: every drive, then the folders scanned before.
 pub fn State.targets(s: State) -> Vec<str> {
@@ -126,7 +130,7 @@ pub fn State.targets(s: State) -> Vec<str> {
 
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Folders, Volume, FileManager, Trash, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ui.desktop.Host } {
     match msg {
-        .Home => if s.home != "" {
+        .Home => {
             let path = s.home.clone()
             scan_folder(mut s, path, mut cmds)
         }
@@ -134,7 +138,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Folde
             s.menu = .None
             if ask_for_folder(mut s) is .Some(path) { scan_folder(mut s, path, mut cmds) }
         }
-        .Rescan => if s.has_folder() {
+        .Rescan => {
             let path = s.scan.tree.nodes[0].name.clone()
             let view = s.view
             scan_folder(mut s, path, mut cmds)
@@ -318,13 +322,16 @@ priv fn start(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) needs { Folders, 
     let scan = try { Scan.start(path)? } catch {
         std.sys.IoError { kind, path: at } => {
             s.note = "Cannot scan $at: $kind"
+            // Before the first scan there is none that could go on.
+            if s.run == 0 { s.scanning = false }
             return
         }
     }
     let now = std.sys.Clock.now()
     if s.fast.take() is .Some(old) { old.close() }
     let fast = FastScan.start(scan.tree.nodes[0].name)
-    s = State { fast: move fast, home: s.home.clone(), drives: s.drives.clone(), scan: move scan, scanning: true, rev: s.rev + 1, run: s.run + 1, began: now, laid_out: now }
+    let summary = Summary { progress: scan.progress() }
+    s = State { fast: move fast, summary, home: s.home.clone(), drives: s.drives.clone(), scan: move scan, scanning: true, rev: s.rev + 1, run: s.run + 1, began: now, laid_out: now }
     cmds.after(std.time.millis(0), .Step(s.run))
 }
 

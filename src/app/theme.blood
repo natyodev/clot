@@ -125,20 +125,3 @@ priv fn deepest(runs: [Drip], x: f32) -> f32 {
     for d in runs { out = std.num.max<f32>(out, drip_depth(d, x)) }
     out
 }
-
-/// A drop `tall` high whose tip is at `x`, `y`: thin at the top, round below, lit from the left.
-pub fn push_drop(mut out: Vec<ui.engine.TriInst>, x: f32, y: f32, tall: f32) {
-    let rows: u64 = 48
-    let above: (f32, f32) = (0.0, 0.0)
-    for i in 1..=rows {
-        // Even steps around the outline, so the round end is as smooth as the sides.
-        let turn = i.to_f32() / rows.to_f32() * std.f32.PI
-        let half = std.f32.sin(turn) * std.f32.pow(std.f32.sin(turn / 2.0), 1.7) * tall * 0.42
-        let low = (1.0 - std.f32.cos(turn)) / 2.0
-        let (lit, dark) = (ui.Color.mix_srgb(rgb(0xe8202c), rgb(BLOOD), low), ui.Color.mix_srgb(rgb(BLOOD), rgb(BLOOD_DARK), low))
-        let (top, bottom) = (y + above.1 * tall, y + low * tall + 0.3)
-        out.push(ui.engine.tri_inst(x - above.0, top, x + above.0, top, x + half, bottom, lit, dark, dark, 1.0, ui.engine.NO_CLIP, ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_CA))
-        out.push(ui.engine.tri_inst(x - above.0, top, x + half, bottom, x - half, bottom, lit, dark, lit, 1.0, ui.engine.NO_CLIP, ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC))
-        above = (half, low)
-    }
-}

@@ -7,13 +7,11 @@ priv const ITEM: f32 = 26.0
 priv const HEADING: f32 = 22.0
 priv const MONO: f32 = 12.0
 
-/// `idle` stands in while nothing is scanned.
-pub fn draw_field(s: State, w: f32, idle: str, mut v: ui.View<Msg>) {
+pub fn draw_field(s: State, w: f32, mut v: ui.View<Msg>) {
     let open = s.menu is .Some(_)
     v.stack("target", ui.Box { w: .Fixed(w), h: .Fixed(FIELD_H) }) { mut v =>
-        let name = if s.has_folder() { s.scan.tree.nodes[0].name.clone() } else { idle.clone() }
         let cells = ((w - 40.0) / (MONO * MONO_LETTER)).to_u64()
-        v.button_box("open", ui.tokens.fit(name, cells, .Middle), .Fill, .Fill, v.style(ui.Style {
+        v.button_box("open", ui.tokens.fit(s.scan.tree.nodes[0].name, cells, .Middle), .Fill, .Fill, v.style(ui.Style {
             bg: .Some(rgb(if open { RAISED } else { NIGHT })), hover_bg: .Some(rgb(RAISED)), pressed_bg: .Some(rgb(CHOSEN))
             border_w: 1.0, border: .Some(rgb(if open { BLOOD } else { 0x4a3d40 })), radius: 2.0
             pad: ui.Insets { left: 10.0, right: 28.0, top: 6.0, bottom: 6.0 }, color: .Some(rgb(INK)), font: ui.Font.sized(MONO, ui.FACE_MONO)

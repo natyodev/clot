@@ -64,8 +64,8 @@ priv fn mac_data() -> Option<u64> needs { std.sys.Fs } {
     try { .Some(std.sys.Fs.stat(MAC_DATA)?.dev) } catch { std.sys.IoError { .. } => .None }
 }
 
-/// A scan of nothing, for before a folder is chosen.
-pub fn Scan.none() -> Scan { Scan { tree: Tree.new(""), drive: Drive {} } }
+/// `folder` before anything in it has been read.
+pub fn Scan.unread(folder: str, drive: Drive) -> Scan { Scan { tree: Tree.new(folder), drive } }
 
 /// How much of a whole drive has been found, from 0 to 1. `.None` for a scan of anything less.
 pub fn Scan.progress(s: Scan) -> Option<f32> {

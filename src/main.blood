@@ -20,12 +20,12 @@ priv fn run() -> u8 needs { Folders, Volume, RightClicks, AppIcon, FileManager, 
     open_window(main_drive())
 }
 
-/// The drive Windows itself is on, usually `C:`. Other systems start at the welcome screen.
+/// The drive the system itself is on: usually `C:` on Windows, and `/` everywhere else.
 priv fn main_drive() -> str needs { std.sys.Env } {
     if std.os.target() is .Windows {
         try { "${std.os.env("SystemDrive")?}\\" } catch { NotFound {} => "C:\\" }
     } else {
-        ""
+        "/"
     }
 }
 
@@ -33,7 +33,7 @@ priv fn open_window(home: str) -> u8 needs { Folders, Volume, RightClicks, AppIc
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
     RightClicks.listen()
-    let s = State { home: home.clone(), drives: Folders.drives() }
+    let s = State.opening(home)
     let spec = ui.app.WindowSpec {
         kind: .Standard { initial_size: ui.app.Size.new(1200.0, 760.0), min: .Some(ui.app.Size.new(860.0, 520.0)) }
     }

@@ -67,13 +67,13 @@ test "the menu opens the folder picker and scans the choice" {
         let s = State {}
         let screen = Screen.open(move s)
         ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/drive"]))
-        screen.input(.Activate { id: ui.key("root").child("welcome").child("text").child("target").child("open") })
+        screen.input(.Activate { id: ui.key("root").child("page").child("top").child("target").child("open") })
         assert screen.app.s.menu == .Some(0)
         // With no drives known, Browse is the only row.
         screen.input(.Activate { id: menu_row(0) })
         let calls = ui.desktop.MemoryDesktopCtrl.open_calls()
         assert calls.len() == 1 && calls[0].can_choose_directories && !calls[0].can_choose_files
-        assert screen.app.s.scanning && screen.app.s.has_folder() && screen.app.s.menu == .None
+        assert screen.app.s.scanning && screen.app.s.menu == .None
         while screen.app.s.scanning { tell(mut screen.app.s, .Step(screen.app.s.run)) }
         assert screen.app.s.scan.tree.nodes[0].size == 1_000_000
         assert screen.app.s.scan.tree.nodes[0].files == 2
@@ -180,13 +180,15 @@ test "opening a file zooms into its folder, and the path leads back" {
 test "the main drive is scanned as the window opens" {
     provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory, NotingFiles, FolderTrash } {
         make_drive()?
-        let s = State { home: "/drive" }
+        let s = State.opening("/drive")
+        // The very first picture is already the scan.
+        assert s.scanning && s.scan.tree.nodes[0].name == "/drive"
         tell(mut s, .Home)
         while s.scanning { tell(mut s, .Step(s.run)) }
         assert s.scan.tree.nodes[0].size == 1_000_000
-        let empty = State {}
-        tell(mut empty, .Home)
-        assert !empty.has_folder() && !empty.scanning
+        let lost = State.opening("/gone")
+        tell(mut lost, .Home)
+        assert !lost.scanning && lost.note.starts_with("Cannot scan /gone")
     }
 }
 
