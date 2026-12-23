@@ -238,24 +238,3 @@ priv fn paint_tip(s: State, area: ui.Rect, id: u32, mut v: ui.View<Msg>) {
     let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.from_rgb(0x09090b, 1.0), radius: 5.0, border_w: 1.0, border_color: ui.Color.from_rgb(0x52525b, 1.0) })
     let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(at.x + 9.0, at.y + 4.0, at.w - 10.0, 16.0), color: t.text, font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
 }
-
-/// Picked so any two stay apart for color-blind eyes too. Red is kept for deleting.
-priv fn type_color(t: FileType) -> ui.Color {
-    ui.Color.from_rgb(match t {
-        .Video => 0xb772bb
-        .Image => 0x1ea87b
-        .Archive => 0xcb7738
-        .Code => 0x29a3f7
-        .Program => 0x5d4fb9
-        .Other => 0x6b6b6b
-    }, 1.0)
-}
-
-priv fn type_ink(t: FileType) -> ui.Color {
-    ui.Color.from_rgb(if t == .Program || t == .Other { 0xffffff } else { 0x0c0c0e }, 1.0)
-}
-
-/// Neutral frames, a little lighter the deeper they are.
-priv fn folder_color(depth: u64) -> ui.Color {
-    ui.Color.from_rgb(if depth == 0 { 0x232327 } else if depth == 1 { 0x2f2f35 } else { 0x3d3d44 }, 1.0)
-}
