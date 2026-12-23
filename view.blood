@@ -1,236 +1,197 @@
-/// Draws the window: the path on top, the summary or the running scan, the tabs, the open view,
-/// and the item under the pointer at the bottom.
+/// Draws the window: what is scanned on top, the readout or the running scan, the tabs, the open
+/// view, and the item under the pointer at the bottom.
 namespace clot
 
-priv const TOP: f32 = 52.0
-priv const BAND: f32 = 96.0
-priv const TABS: f32 = 42.0
-priv const BOTTOM: f32 = 40.0
+priv const TOP: f32 = 44.0
+/// The readout, and the taller band that takes its place while a scan runs.
+priv const READOUT: f32 = 36.0
+priv const RUNNING: f32 = 92.0
+priv const TABS: f32 = 38.0
+priv const BOTTOM: f32 = 30.0
 priv const EDGE: f32 = 14.0
-priv const NAME_RED: u32 = 0xf01c2a
-/// Where the letters of the name run, inside their 200 points.
-priv const NAME_RUNS: [Drip; 6] = [
-    Drip { x: 34.0, half: 3.0, long: 22.0 }, Drip { x: 66.0, half: 2.5, long: 13.0 }, Drip { x: 84.0, half: 3.5, long: 36.0 }
-    Drip { x: 117.0, half: 2.5, long: 16.0 }, Drip { x: 127.0, half: 3.0, long: 28.0 }, Drip { x: 168.0, half: 4.0, long: 40.0 }
-]
-/// Windows narrower than this get a shorter summary.
+/// Where the field that says what is scanned starts.
+priv const FIELD_X: f32 = 74.0
+/// Windows narrower than this get a tighter layout.
 priv const NARROW: f32 = 1040.0
-/// About how wide one letter is, as a share of the font size, for cutting long names.
-pub const LETTER: f32 = 0.56
+priv const ROOM_FOR_GAUGE: f32 = 960.0
+/// The blood under the name, the one stain on the frame.
+priv const NAME_W: f32 = 40.0
+priv const NAME_RUNS: [Drip; 2] = [Drip { x: 7.0, half: 1.5, long: 12.0 }, Drip { x: 14.0, half: 1.25, long: 5.0 }]
+priv const WELCOME_W: f32 = 340.0
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
-    let night = ui.Gradient { from: rgb(0x210509), to: rgb(NIGHT), vertical: true }
-    let page = v.style(ui.Style { bg: .Some(rgb(NIGHT)), gradient: .Some(night), color: .Some(rgb(INK)) })
-    v.col("root", ui.Box { h: .Fill, style: page }) { mut v =>
+    let page = v.style(ui.Style { bg: .Some(rgb(NIGHT)), color: .Some(rgb(INK)) })
+    v.stack("root", ui.Box { style: page, ..ui.Box.fill() }) { mut v =>
         v.key(ui.KeyIn.Char { ch: 'o' }, ui.Mods { cmd: true }, .Pick)
         v.key(ui.KeyIn.F { n: 5 }, ui.Mods {}, .Rescan)
-        v.key(ui.KeyIn.Backspace, ui.Mods {}, .Up)
-        v.key(ui.KeyIn.Escape, ui.Mods {}, .Clear)
+        if s.menu is .None {
+            v.key(ui.KeyIn.Backspace, ui.Mods {}, .Up)
+            v.key(ui.KeyIn.Escape, ui.Mods {}, .Clear)
+        }
         if s.has_folder() {
-            draw_top(s, mut v)
-            draw_band(s, mut v)
-            draw_tabs(s, mut v)
-            draw_view(s, mut v)
-            draw_bottom(s, mut v)
+            v.col("page", ui.Box.fill()) { mut v =>
+                draw_top(s, mut v)
+                draw_band(s, mut v)
+                draw_tabs(s, mut v)
+                draw_view(s, mut v)
+                draw_bottom(s, mut v)
+            }
+            draw_menu(s, FIELD_X, (TOP + FIELD_H) / 2.0 + 2.0, 360.0, mut v)
         } else {
             draw_welcome(s, mut v)
+            draw_menu(s, (v.width() - WELCOME_W) / 2.0, welcome_top(v.height()) + 100.0 + FIELD_H + 2.0, WELCOME_W, mut v)
         }
     }
 }
 
-/// A style for text of one size and color.
-pub fn words(mut v: ui.View<Msg>, size: f32, face: u8, ink: u32) -> ui.StyleId {
-    v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(rgb(ink)) })
+/// Where the text of the welcome screen starts.
+priv fn welcome_top(h: f32) -> f32 { std.f32.floor(h * 0.44) }
+
+/// Nothing but a thread of blood, the name it feeds, and what to scan.
+priv fn draw_welcome(s: State, mut v: ui.View<Msg>) {
+    let (w, h) = (v.width(), v.height())
+    let top = welcome_top(h)
+    let all = ui.Box { w: .Fixed(w), h: .Fixed(h) }
+    let fall = top - 62.0
+    v.stack("welcome", all) { mut v =>
+        v.col("drop", all) { mut v =>
+            fill(mut v, ui.Rect.new(std.f32.floor(w / 2.0) - 1.0, 0.0, 2.0, fall + 6.0), rgb(BLOOD))
+            let slices: Vec<ui.engine.TriInst> = []
+            push_drop(mut slices, w / 2.0, fall, 44.0)
+            v.tris(slices)
+        }
+        v.canvas("bead", ui.Size { w, h: fall }) { mut c, _ =>
+            c.line(ui.canvas.Pt.new(w / 2.0, 0.0), ui.canvas.Pt.new(w / 2.0, fall), ui.canvas.StrokeStyle {
+                width: 4.0, ink: rgb(BLOOD), s1: 0.04, caps: ui.CAP_ROUND, drift: .Slide { period_ns: 3_200_000_000 }
+            })
+        }
+        v.decorative()
+        v.col("text", ui.Box { align: .Center, pad: ui.Insets { top }, ..all }) { mut v =>
+            v.text_box("name", "CLOT", .Hug, .Fixed(44.0), words(mut v, 34.0, ui.FACE_BOLD, 0xffffff))
+            v.text_box("about", "See what is bleeding your drive dry of space.", .Hug, .Fixed(22.0), words(mut v, 14.0, ui.FACE_REGULAR, INK))
+            v.text_box("safe", "Clot only looks. It never changes or deletes your files.", .Hug, .Fixed(34.0), words(mut v, 13.0, ui.FACE_REGULAR, INK_MUTED))
+            draw_field(s, WELCOME_W, "Choose what to scan", mut v)
+            v.spacer("gap", .Fixed(1.0), .Fixed(12.0))
+            v.text_box("note", s.note, .Hug, .Hug, words(mut v, 13.0, ui.FACE_REGULAR, BLOOD_BRIGHT))
+        }
+    }
 }
 
-priv fn blood_button(mut v: ui.View<Msg>, key: str, label: str, strong: bool, move msg: Msg) {
+/// A command written as plain text, red under the pointer.
+pub fn text_action(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
     v.button_styled(key, label, v.style(ui.Style {
-        bg: .Some(rgb(if strong { 0xb30f1b } else { 0x3a0a10 })), color: .Some(rgb(0xffffff))
-        hover_bg: .Some(rgb(if strong { 0xe01a28 } else { 0x641019 })), pressed_bg: .Some(rgb(BLOOD_DARK))
-        border_w: 1.0, border: .Some(rgb(if strong { 0xff6a66 } else { EDGE_LINE })), radius: 8.0
-        pad: ui.Insets.xy(14.0, 7.0), font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD)
+        bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(rgb(CHOSEN)), radius: 0.0
+        color: .Some(rgb(INK_MUTED)), hover_color: .Some(rgb(BLOOD_BRIGHT)), pressed_color: .Some(rgb(0xffffff))
+        pad: ui.Insets.xy(6.0, 5.0), font: ui.Font.sized(12.5, ui.FACE_REGULAR)
     }), move msg)
 }
 
-priv fn draw_welcome(s: State, mut v: ui.View<Msg>) {
-    let (w, h) = (v.width(), v.height())
-    let all = ui.Box { w: .Fixed(w), h: .Fixed(h) }
-    v.stack("welcome", all) { mut v =>
-        v.col_rev("scene", (w.to_u64() << 14) | h.to_u64(), all) { mut v => paint_scene(w, h, mut v) }
-        v.col_rev("shine", (w.to_u64() << 14) | h.to_u64(), all) { mut v =>
-            paint_shine(mut v, 16.0, welcome_runs(w, h))
-            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(w / 2.0 - 22.0, h / 2.0 - 108.0, 9.0, 22.0), fill: ui.Color.from_rgb(0xffe4de, 0.6), radius: 4.5 })
-        }
-        draw_rain(w, h, mut v)
-        v.col("text", ui.Box { align: .Center, justify: .Center, gap: 12.0, ..all }) { mut v =>
-            v.spacer("drop", .Fixed(1.0), .Fixed(96.0))
-            draw_name(mut v)
-            v.text_box("about", "See what is bleeding your drive dry of space", .Hug, .Hug, words(mut v, 21.0, ui.FACE_SEMIBOLD, INK))
-            v.text_box("safe", "Clot only looks. It never changes or deletes your files.", .Hug, .Hug, words(mut v, 14.0, ui.FACE_REGULAR, INK_MUTED))
-            v.spacer("gap", .Fixed(1.0), .Fixed(4.0))
-            blood_button(mut v, "pick", "Choose a folder", true, .Pick)
-            v.text_box("note", s.note, .Hug, .Hug, words(mut v, 14.0, ui.FACE_MEDIUM, 0xffc36b))
-        }
-    }
-}
-
-/// The still part of the welcome screen: blood running from the top, and one big drop.
-priv fn paint_scene(w: f32, h: f32, mut v: ui.View<Msg>) {
-    paint_splatter(mut v, ui.Rect.new(w * 0.02, h * 0.42, w * 0.24, h * 0.36), 21)
-    paint_splatter(mut v, ui.Rect.new(w * 0.74, h * 0.42, w * 0.24, h * 0.36), 8)
-    paint_drips(mut v, w, 16.0, welcome_runs(w, h))
-    let slices: Vec<ui.engine.TriInst> = []
-    push_drop(mut slices, w / 2.0, h / 2.0 - 184.0, 116.0)
-    let x: f32 = 0.0
-    while x < w {
-        let (from, to) = (pool_top(x, h), pool_top(x + 12.0, h))
-        push_slice(mut slices, x, 12.0, (from, to), (h, h), rgb(0xc8101e), rgb(0x3a050a))
-        x += 12.0
-    }
-    v.tris(slices)
-}
-
-/// Short in the middle, where the big drop is.
-priv fn welcome_runs(w: f32, h: f32) -> Vec<Drip> {
-    [Drip { long: if (d.x - w / 2.0).abs() < 70.0 { std.num.min<f32>(d.long, 34.0) } else { d.long }, ..d } for d in drips(w, h * 0.26, 4)]
-}
-
-/// The surface of the blood gathered at the bottom.
-priv fn pool_top(x: f32, h: f32) -> f32 { h - 46.0 + 5.0 * std.f32.sin(x * 0.017) + 3.0 * std.f32.sin(x * 0.041 + 1.0) }
-
-/// The name in big letters that have started to run.
-priv fn draw_name(mut v: ui.View<Msg>) {
-    v.stack("title", ui.Box { w: .Fixed(200.0), h: .Fixed(122.0) }) { mut v =>
-        v.canvas_static("runs", ui.Size { w: 200.0, h: 122.0 }) { mut c =>
-            for run in NAME_RUNS {
-                c.line(ui.canvas.Pt.new(run.x, 81.0), ui.canvas.Pt.new(run.x, 78.0 + run.long), ui.canvas.StrokeStyle { width: run.half * 2.0, ink: rgb(NAME_RED), caps: ui.CAP_ROUND })
-            }
-        }
-        v.decorative()
-        let big = v.style(ui.Style { font: ui.Font.aligned(76.0, ui.FACE_BOLD, .Center), color: .Some(rgb(NAME_RED)) })
-        v.text_box("name", "CLOT", .Fixed(200.0), .Hug, big)
-    }
-}
-
-/// Drops falling down the welcome screen.
-priv fn draw_rain(w: f32, h: f32, mut v: ui.View<Msg>) {
-    v.canvas("rain", ui.Size { w, h }) { mut c, _ =>
-        let r = std.rand.seeded(3)
-        for _ in 0..16u64 {
-            let x = r.below(1000).to_f32() / 1000.0 * w
-            let period_ns = 1_600_000_000 + r.below(2_600) * 1_000_000
-            c.line(ui.canvas.Pt.new(x, 16.0), ui.canvas.Pt.new(x, h), ui.canvas.StrokeStyle {
-                width: 3.5, ink: ui.Color.from_rgb(0xc8101e, 0.8), s1: 0.02, caps: ui.CAP_ROUND, drift: .Slide { period_ns }
-            })
-        }
-    }
-    v.decorative()
-}
-
 priv fn draw_top(s: State, mut v: ui.View<Msg>) {
-    let muted = words(mut v, 13.0, ui.FACE_REGULAR, 0xffb3ac)
-    let wet = v.style(ui.Style { bg: .Some(rgb(0x74080f)), gradient: .Some(ui.Gradient { from: rgb(0x3a050a), to: rgb(0x74080f), vertical: true }) })
-    v.row("top", ui.Box { h: .Fixed(TOP), align: .Center, gap: 6.0, pad: ui.Insets.xy(EDGE, 0.0), style: wet }) { mut v =>
-        v.text_box("name", "CLOT", .Hug, .Hug, words(mut v, 20.0, ui.FACE_BOLD, 0xffffff))
+    let tight = v.width() < NARROW
+    v.row("top", ui.Box { h: .Fixed(TOP - 1.0), align: .Center, gap: 2.0, pad: ui.Insets { left: EDGE, right: EDGE - 6.0 } }) { mut v =>
+        v.text_box("name", "CLOT", .Fixed(FIELD_X - EDGE - 2.0), .Hug, words(mut v, 15.0, ui.FACE_BOLD, 0xffffff))
+        draw_field(s, if tight { 210.0 } else { 280.0 }, "", mut v)
         v.spacer("gap", .Fixed(6.0), .Fixed(1.0))
-        blood_button(mut v, "pick", "Choose a folder", true, .Pick)
         let chain = s.scan.tree.chain(s.folder)
-        // The scanned folder and the last few always show; what is between them folds into dots.
-        let last = if v.width() < NARROW { 2 } else { 3 }
+        // The way back up and the last few folders show; what is between them folds into dots.
+        let last = if tight { 1 } else { 3 }
         let skip_to = if chain.len() > last + 1 { chain.len() - last } else { 1 }
         for i in 0..chain.len() {
-            if i > 0 && i < skip_to { continue }
-            if i > 0 { v.text_box("then$i", if i == skip_to && skip_to > 1 { "›  …  ›" } else { "›" }, .Hug, .Hug, muted) }
-            let name = ui.tokens.fit(s.scan.tree.nodes[chain[i].to_u64()].name, if i == 0 { 30 } else { 18 }, .Middle)
-            let crumb = v.style(ui.Style {
-                bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(0xa5121e)), pressed_bg: .Some(rgb(BLOOD_DARK)), radius: 6.0
-                pad: ui.Insets.xy(8.0, 5.0), color: .Some(rgb(INK)), font: ui.Font.sized(13.5, ui.FACE_MEDIUM)
-            })
-            v.button_styled("crumb$i", name, crumb, .Open(chain[i]))
+            if chain.len() == 1 || i > 0 && i < skip_to { continue }
+            if i > 0 { v.text_box("then$i", if i == skip_to && skip_to > 1 { "/ ... /" } else { "/" }, .Hug, .Hug, words(mut v, 12.0, ui.FACE_REGULAR, 0x5e5254)) }
+            text_action(mut v, "crumb$i", if i == 0 { "Top" } else { ui.tokens.fit(s.scan.tree.nodes[chain[i].to_u64()].name, 18, .Middle) }, .Open(chain[i]))
         }
         v.space()
-        v.text_box("note", ui.tokens.fit(s.note, 48, .Right), .Hug, .Hug, words(mut v, 13.0, ui.FACE_MEDIUM, 0xffd48a))
-        blood_button(mut v, "rescan", "Rescan", false, .Rescan)
+        v.text_box("note", ui.tokens.fit(s.note, if tight { 30 } else { 48 }, .Right), .Hug, .Hug, words(mut v, 12.0, ui.FACE_REGULAR, BLOOD_BRIGHT))
+        text_action(mut v, "rescan", "Rescan", .Rescan)
     }
+    rule(mut v, "top_line")
 }
+
+priv fn State.band(s: State) -> f32 { if s.scanning { RUNNING } else { READOUT } }
 
 /// The scan while it runs, and what it found once it is done.
 priv fn draw_band(s: State, mut v: ui.View<Msg>) {
     let w = v.width()
-    let all = ui.Box { w: .Fixed(w), h: .Fixed(BAND) }
-    v.stack("band", all) { mut v =>
-        v.col_rev("drips", w.to_u64(), all) { mut v => paint_drips(mut v, w, 3.0, drips(w, 44.0, 2)) }
-        v.col_rev("shine", w.to_u64(), all) { mut v => paint_shine(mut v, 3.0, drips(w, 44.0, 2)) }
-        if s.scanning { draw_scan(s, w, mut v) } else { draw_summary(s, w, mut v) }
+    v.stack("band", ui.Box { w: .Fixed(w), h: .Fixed(s.band() - 1.0) }) { mut v =>
+        if s.scanning { draw_scan(s, w, mut v) } else { draw_readout(s, w, mut v) }
+        v.row("stain", ui.Box { pad: ui.Insets { left: EDGE } }) { mut v =>
+            v.col_rev("drips", 1, ui.Box { w: .Fixed(NAME_W), h: .Fixed(18.0) }) { mut v => paint_drips(mut v, NAME_W, 1.5, NAME_RUNS) }
+        }
+        v.decorative()
     }
+    rule(mut v, "band_line")
 }
 
 priv fn draw_scan(s: State, w: f32, mut v: ui.View<Msg>) {
     let root = s.scan.tree.nodes[0]
-    let t = seconds(v.now_ns)
     let inner = w - EDGE * 2.0
-    let strong = words(mut v, 13.5, ui.FACE_SEMIBOLD, 0xffffff)
-    v.col("scan", ui.Box { w: .Fixed(w), h: .Fixed(BAND), gap: 5.0, pad: ui.Insets { left: EDGE, right: EDGE, top: 12.0 } }) { mut v =>
-        v.row("line", ui.Box { align: .Center }) { mut v =>
-            plate(mut v, "what", "Bleeding out ${ui.tokens.fit(root.name, 40, .Middle)}: scanning", 0.94, strong)
+    let mono = words(mut v, 12.0, ui.FACE_MONO, INK)
+    let known = s.summary.progress is .Some(_)
+    v.col("scan", ui.Box { w: .Fixed(w), h: .Fill, gap: 5.0, pad: ui.Insets { left: EDGE, right: EDGE, top: 9.0 } }) { mut v =>
+        v.row("line", ui.Box { h: .Fixed(18.0), align: .Center, gap: 18.0 }) { mut v =>
+            v.spacer("name", .Fixed(FIELD_X - EDGE - 18.0), .Fixed(1.0))
+            v.text_box("what", if known { "Scanning, bleeding it dry" } else { "Scanning, bleeding it dry. Total unknown." }, .Hug, .Hug, words(mut v, 12.5, ui.FACE_REGULAR, INK_MUTED))
             v.space()
-            plate(mut v, "found", "${show_size(root.size)} in ${show_count(root.files)} files so far", 0.94, strong)
+            v.text_box("found", show_size(root.size), .Hug, .Hug, mono)
+            v.text_box("files", "${show_count(root.files)} files", .Hug, .Hug, mono)
+            v.text_box("time", show_time(s.summary.millis), .Hug, .Hug, mono)
+            if known { v.text_box("share", show_progress(s.summary.progress), .Fixed(46.0), .Hug, v.style(ui.Style { font: ui.Font.aligned(17.0, ui.FACE_MONO, .Right), color: .Some(rgb(0xffffff)) })) }
         }
-        if s.summary.progress is .Some(share) {
-            let level = v.spring("level", ui.clamp01(share), ui.motion.DRIFT)
-            draw_vial(mut v, "vial", inner, 42.0, .Level(std.num.max<f32>(level, 0.012)), .Some(t), show_progress(s.summary.progress))
-        } else {
-            draw_vial(mut v, "vial", inner, 42.0, .Slosh, .Some(t), show_progress(s.summary.progress))
-        }
-        draw_leaks(mut v, inner, 14.0, t)
+        let level = if s.summary.progress is .Some(share) { Fill.Level(std.num.max<f32>(v.spring("level", ui.clamp01(share), ui.motion.DRIFT), 0.012)) } else { Fill.Slosh }
+        draw_vial(mut v, "vial", inner, VIAL_H, level, seconds(v.now_ns))
     }
 }
 
 /// How far the scan is, or that nobody can tell.
 pub fn show_progress(progress: Option<f32>) -> str {
-    if progress is .Some(share) { "${(ui.clamp01(share) * 100.0).to_u64()}%" } else { "Total unknown, still counting" }
+    if progress is .Some(share) { "${(ui.clamp01(share) * 100.0).to_u64()}%" } else { "unknown" }
 }
 
 /// Kept small enough that the waves stay smooth however long the computer has been on.
 priv fn seconds(now_ns: u64) -> f32 { ((now_ns % 3_600_000_000_000).to_f64() / 1e9).to_f32() }
 
-priv fn draw_summary(s: State, w: f32, mut v: ui.View<Msg>) {
+/// One line of numbers, set apart by hairlines.
+priv fn draw_readout(s: State, w: f32, mut v: ui.View<Msg>) {
     let root = s.scan.tree.nodes[0]
-    let has_drive = s.summary.drive_total > 0
-    let tight = w < NARROW
-    let drive_w = if tight { 300.0 } else { w * 0.36 }
-    v.row("summary", ui.Box { w: .Fixed(w), h: .Fixed(BAND), gap: 8.0, pad: ui.Insets { left: EDGE, right: EDGE, top: 14.0, bottom: 6.0 } }) { mut v =>
-        if has_drive { draw_drive(s, drive_w, mut v) }
-        draw_fact(mut v, "found", "Used on disk", show_size(root.size))
+    let Summary { drive_total: total, drive_free: free, .. } = s.summary
+    v.row("summary", ui.Box { w: .Fixed(w), h: .Fill, align: .Center, pad: ui.Insets { left: FIELD_X, right: EDGE } }) { mut v =>
+        if total > 0 { draw_drive(total - std.num.min<u64>(free, total), free, total, mut v) }
+        draw_fact(mut v, "found", "Found", show_size(root.size))
         draw_fact(mut v, "files", "Files", show_count(root.files))
-        draw_fact(mut v, "time", "Scan took", show_time(s.summary.millis))
-        draw_fact(mut v, "unreadable", "Could not be read", "${show_count(s.scan.unreadable)}${if s.scan.unreadable == 1 { " item" } else { " items" }}")
+        draw_fact(mut v, "time", "Time", show_time(s.summary.millis))
+        draw_fact(mut v, "unreadable", "Unreadable", show_count(s.scan.unreadable))
     }
-}
-
-priv fn card(mut v: ui.View<Msg>) -> ui.StyleId {
-    v.style(ui.Style { bg: .Some(rgb(PANEL)), border_w: 1.0, border: .Some(rgb(EDGE_LINE)), radius: 9.0, pad: ui.Insets.xy(12.0, 8.0) })
 }
 
 priv fn draw_fact(mut v: ui.View<Msg>, key: str, what: str, value: str) {
-    v.col(key, ui.Box { w: .Fill, h: .Fill, justify: .Center, gap: 2.0, style: card(mut v) }) { mut v =>
-        v.text_box("what", what, .Hug, .Hug, words(mut v, 12.0, ui.FACE_REGULAR, INK_MUTED))
-        v.text_box("value", value, .Hug, .Hug, words(mut v, if v.width() < NARROW { 17.0 } else { 21.0 }, ui.FACE_BOLD, 0xffffff))
+    let tight = v.width() < NARROW
+    v.row(key, ui.Box { w: .Hug, h: .Fill, align: .Center, gap: if tight { 5.0 } else { 7.0 } }) { mut v =>
+        v.text_box("what", what, .Hug, .Hug, words(mut v, 11.5, ui.FACE_REGULAR, INK_MUTED))
+        v.text_box("value", value, .Hug, .Hug, words(mut v, if tight { 11.0 } else { 12.5 }, ui.FACE_MONO, INK))
+        let side = if tight { 4.0 } else { 9.0 }
+        v.spacer("before", .Fixed(side), .Fixed(1.0))
+        if key != "unreadable" { v.rect("line", ui.Box { w: .Fixed(1.0), h: .Fixed(14.0), style: v.style(ui.Style { bg: .Some(rgb(0x43383a)) }) }) }
+        v.spacer("after", .Fixed(side), .Fixed(1.0))
     }
 }
 
-priv fn draw_drive(s: State, w: f32, mut v: ui.View<Msg>) {
-    let Summary { drive_total: total, drive_free: free, .. } = s.summary
-    let used = total - std.num.min<u64>(free, total)
+priv fn draw_drive(used: u64, free: u64, total: u64, mut v: ui.View<Msg>) {
     let share = (used.to_f64() / total.to_f64()).to_f32()
-    let small = words(mut v, 12.0, ui.FACE_REGULAR, INK_MUTED)
-    v.col("drive", ui.Box { w: .Fixed(w), h: .Fill, gap: 6.0, justify: .Center, style: card(mut v) }) { mut v =>
-        v.row("line", ui.Box { align: .End }) { mut v =>
-            v.text_box("used", "${show_size(used)} used", .Hug, .Hug, words(mut v, 14.0, ui.FACE_BOLD, 0xffffff))
-            v.space()
-            v.text_box("free", "${show_size(free)} free of ${show_size(total)}", .Hug, .Hug, small)
-        }
-        draw_vial(mut v, "vial", w - 26.0, 26.0, .Level(share), .None, "Drive ${(share * 100.0 + 0.5).to_u64()}% full")
+    v.row("drive", ui.Box { w: .Hug, h: .Fill, align: .Center }) { mut v =>
+        draw_fact(mut v, "used", "Used", show_size(used))
+        draw_fact(mut v, "free", "Free", show_size(free))
+        if v.width() >= ROOM_FOR_GAUGE { draw_gauge(share, if v.width() < NARROW { 60.0 } else { 150.0 }, mut v) }
+        draw_fact(mut v, "full", "", "${(share * 100.0 + 0.5).to_u64()}% of ${show_size(total)}")
+    }
+}
+
+/// A thin bar with a tick at every quarter.
+priv fn draw_gauge(share: f32, w: f32, mut v: ui.View<Msg>) {
+    v.col("gauge", ui.Box { w: .Fixed(w), h: .Fixed(10.0) }) { mut v =>
+        fill(mut v, ui.Rect.new(0.0, 3.0, w, 4.0), rgb(RULE))
+        fill(mut v, ui.Rect.new(0.0, 3.0, w * share, 4.0), rgb(BLOOD))
+        for i in 0..=4u64 { fill(mut v, ui.Rect.new((w - 1.0) * i.to_f32() / 4.0, 0.0, 1.0, 10.0), rgb(0x5e5254)) }
     }
 }
 
@@ -240,41 +201,43 @@ pub fn show_time(millis: u64) -> str {
 }
 
 priv fn draw_tabs(s: State, mut v: ui.View<Msg>) {
-    v.row("tabs", ui.Box { h: .Fixed(TABS), align: .Center, gap: 6.0, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
+    v.row("tabs", ui.Box { h: .Fixed(TABS), align: .Center, gap: 20.0, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
         for i in 0..VIEWS.len() {
             let on = VIEWS[i] == s.view
-            let tab = v.style(ui.Style {
-                bg: .Some(rgb(if on { 0xb30f1b } else { 0x2a080d })), hover_bg: .Some(rgb(if on { 0xc91422 } else { 0x4f0d15 })), pressed_bg: .Some(rgb(BLOOD_DARK))
-                border_w: 1.0, border: .Some(rgb(if on { 0xff6a66 } else { 0x5a1119 })), radius: 8.0, pad: ui.Insets.xy(13.0, 6.0)
-                color: .Some(rgb(if on { 0xffffff } else { INK_MUTED })), font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD)
-            })
-            v.button_styled("tab$i", VIEWS[i].label(), tab, .Show(VIEWS[i]))
+            v.stack("tab$i", ui.Box { w: .Hug, h: .Fixed(28.0) }) { mut v =>
+                v.button_box("show", VIEWS[i].label(), .Hug, .Fill, v.style(ui.Style {
+                    bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), radius: 0.0
+                    color: .Some(rgb(if on { 0xffffff } else { INK_MUTED })), hover_color: .Some(rgb(0xffffff))
+                    pad: ui.Insets.xy(0.0, 3.0), font: ui.Font.sized(13.0, ui.FACE_REGULAR)
+                }), .Show(VIEWS[i]))
+                if on {
+                    v.col("under", ui.Box { h: .Fill, justify: .End }) { mut v =>
+                        v.rect("line", ui.Box { h: .Fixed(2.0), style: v.style(ui.Style { bg: .Some(rgb(BLOOD)) }) })
+                    }
+                    v.decorative()
+                }
+            }
         }
         v.space()
         if s.view == .Map { draw_legend(mut v) }
     }
 }
 
-/// What the colors mean, on two lines so it fits narrow windows.
+/// What the colors mean.
 priv fn draw_legend(mut v: ui.View<Msg>) {
-    let small = words(mut v, 11.5, ui.FACE_REGULAR, INK)
-    v.col("legend", ui.Box { w: .Fixed(330.0), gap: 3.0 }) { mut v =>
-        for line in 0..2u64 {
-            v.row_at("line", line, ui.Box { gap: 5.0, align: .Center }) { mut v =>
-                for i in 0..4u64 {
-                    let at = line * 4 + i
-                    if at > FILE_TYPES.len() { break }
-                    let (color, name) = if at < FILE_TYPES.len() { (type_color(FILE_TYPES[at]), FILE_TYPES[at].label()) } else { (small_color(), "Small files") }
-                    v.rect("dot$i", ui.Box { w: .Fixed(10.0), h: .Fixed(10.0), style: v.style(ui.Style { bg: .Some(color), radius: 3.0, border_w: 0.5, border: .Some(rgb(0xffd8d2)) }) })
-                    v.text_box("type$i", name, .Fixed(64.0), .Hug, small)
-                }
-            }
+    let small = words(mut v, 11.0, ui.FACE_REGULAR, INK_MUTED)
+    v.row("legend", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 5.0 }) { mut v =>
+        for i in 0..=FILE_TYPES.len() {
+            let (color, name) = if i < FILE_TYPES.len() { (type_color(FILE_TYPES[i]), FILE_TYPES[i].label()) } else { (small_color(), "Small files") }
+            if i > 0 { v.spacer("gap$i", .Fixed(4.0), .Fixed(1.0)) }
+            v.rect("dot$i", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(ui.Style { bg: .Some(color) }) })
+            v.text_box("type$i", name, .Hug, .Hug, small)
         }
     }
 }
 
 priv fn draw_view(s: State, mut v: ui.View<Msg>) {
-    let area = ui.Rect.new(0.0, 0.0, v.width() - EDGE * 2.0, v.height() - TOP - BAND - TABS - BOTTOM)
+    let area = ui.Rect.new(0.0, 0.0, v.width() - EDGE * 2.0, v.height() - TOP - s.band() - TABS - BOTTOM)
     if area.w < 40.0 || area.h < 40.0 { return }
     v.row("view", ui.Box { h: .Fixed(area.h), pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
         match s.view {
@@ -287,16 +250,17 @@ priv fn draw_view(s: State, mut v: ui.View<Msg>) {
 }
 
 priv fn draw_bottom(s: State, mut v: ui.View<Msg>) {
-    let muted = words(mut v, 13.0, ui.FACE_REGULAR, INK_MUTED)
+    let muted = words(mut v, 12.0, ui.FACE_REGULAR, INK_MUTED)
+    let mono = words(mut v, 12.0, ui.FACE_MONO, INK)
     let id = s.hover ?? s.selected ?? s.folder
     let node = s.scan.tree.nodes[id.to_u64()]
-    let cells = ((v.width() - 330.0) / (13.0 * LETTER)).to_u64()
+    let cells = ((v.width() - 280.0) / (12.0 * MONO_LETTER)).to_u64()
     v.row("bottom", ui.Box { h: .Fixed(BOTTOM), align: .Center, gap: 18.0, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
-        v.text_box("path", ui.tokens.fit(full_name(s.scan.tree, id), cells, .Middle), .Hug, .Hug, words(mut v, 13.0, ui.FACE_REGULAR, INK))
+        v.text_box("path", ui.tokens.fit(full_name(s.scan.tree, id), cells, .Middle), .Hug, .Hug, mono)
         v.space()
         if node.kind == .File { v.text_box("type", file_type(node.name).label(), .Hug, .Hug, muted) }
         if node.kind == .Dir { v.text_box("files", "${show_count(node.files)} files", .Hug, .Hug, muted) }
-        v.text_box("size", show_size(node.size), .Hug, .Hug, words(mut v, 15.0, ui.FACE_BOLD, 0xffffff))
+        v.text_box("size", show_size(node.size), .Hug, .Hug, mono)
     }
 }
 

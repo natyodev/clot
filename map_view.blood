@@ -1,10 +1,9 @@
 /// The map: every item a tile as big as its share of the folder.
 namespace clot
 
-/// A window can show only 4096 rectangles, 4096 triangles and 32768 letters. These leave enough
-/// for everything around the map.
+/// A window can show only 4096 rectangles and 32768 letters. These leave enough for everything
+/// around the map.
 priv const MOST_TILES: u64 = 3400
-priv const MOST_SHADED: u64 = 600
 priv const MOST_NAMES: f32 = 1500.0
 
 pub fn draw_map(s: State, area: ui.Rect, mut v: ui.View<Msg>) {
@@ -13,27 +12,13 @@ pub fn draw_map(s: State, area: ui.Rect, mut v: ui.View<Msg>) {
         // Laid out again only when the folder, the scan or the window changes.
         v.col_rev("tiles", (s.rev << 28) | (area.w.to_u64() << 14) | area.h.to_u64(), size) { mut v =>
             let all = fewest_tiles(tiles(s.scan.tree, s.folder, area), MOST_TILES)
-            let shades: Vec<ui.engine.TriInst> = []
-            let wet = shaded_from(all)
-            v.stack("layers", size) { mut v =>
-                v.col("fills", size) { mut v =>
-                    for tile in all {
-                        let fill = fill_of(s.scan.tree, tile)
-                        let _ = v.paint_rect(ui.PaintRect { at: drawn_at(tile), fill })
-                        if !tile.open && tile.at.w * tile.at.h >= wet { push_wet(mut shades, drawn_at(tile), fill) }
-                    }
-                    v.tris(shades)
-                }
-                // Over the shades, in a group of its own.
-                v.col("names", size) { mut v =>
-                    for tile in all { name_tile(s.scan.tree, tile, area.w * area.h / MOST_NAMES, mut v) }
-                }
-            }
+            for tile in all { fill(mut v, drawn_at(tile), fill_of(s.scan.tree, tile)) }
+            for tile in all { name_tile(s.scan.tree, tile, area.w * area.h / MOST_NAMES, mut v) }
         }
         v.col("marks", size) { mut v =>
-            if s.selected is .Some(id) { outline(s, area, id, 3.0, mut v) }
+            if s.selected is .Some(id) { outline(s, area, id, 2.0, mut v) }
             if s.hover is .Some(id) {
-                outline(s, area, id, 1.5, mut v)
+                outline(s, area, id, 1.0, mut v)
                 paint_tip(s, area, id, mut v)
             }
         }
@@ -66,23 +51,11 @@ priv fn fill_of(t: Tree, tile: Tile) -> ui.Color {
         .Dir => if tile.open {
             folder_color(tile.depth)
         } else if t.main_type(tile.id) is .Some(kind) {
-            ui.Color.mix_srgb(type_color(kind), rgb(0x7a0a14), 0.3)
+            ui.Color.mix_srgb(type_color(kind), rgb(NIGHT), 0.35)
         } else {
             small_color()
         }
     }
-}
-
-/// How big a tile has to be to get its light and shade, so that at most `MOST_SHADED` do.
-priv fn shaded_from(all: Vec<Tile>) -> f32 {
-    let least: f32 = 60.0
-    while all.count({ tile => !tile.open && tile.at.w * tile.at.h >= least }) > MOST_SHADED { least *= 1.3 }
-    least
-}
-
-/// Lit from the top left, like something wet.
-priv fn push_wet(mut shades: Vec<ui.engine.TriInst>, at: ui.Rect, fill: ui.Color) {
-    push_shade(mut shades, at, [ui.Color.mix_srgb(fill, rgb(0xffffff), 0.2), fill, ui.Color.mix_srgb(fill, rgb(NIGHT), 0.42), fill])
 }
 
 priv fn name_tile(t: Tree, tile: Tile, least: f32, mut v: ui.View<Msg>) {
@@ -93,9 +66,9 @@ priv fn name_tile(t: Tree, tile: Tile, least: f32, mut v: ui.View<Msg>) {
     let ink = match n.kind {
         .File => type_ink(file_type(n.name))
         .SmallFiles => rgb(INK)
-        .Dir => if !tile.open && t.main_type(tile.id) is .Some(kind) { type_ink(kind) } else { rgb(0xffcfc8) }
+        .Dir => if !tile.open && t.main_type(tile.id) is .Some(kind) { type_ink(kind) } else { rgb(0xbdb2b0) }
     }
-    let font = ui.Font.sized(11.0, if n.kind == .Dir { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
+    let font = ui.Font.sized(11.0, ui.FACE_REGULAR)
     let cells = ((at.w - 8.0) / (11.0 * LETTER)).to_u64()
     let size = show_size(n.size)
     // An open folder has one line, so its size follows its name when both fit.
@@ -103,13 +76,13 @@ priv fn name_tile(t: Tree, tile: Tile, least: f32, mut v: ui.View<Msg>) {
     let first = if tile.open && name.str_width() + size.len() + 2 <= cells { "$name  $size" } else { ui.tokens.fit(name, cells, .Right) }
     let _ = v.paint_text(first, ui.PaintText { at: ui.Rect.new(at.x + 4.0, at.y + 0.5, at.w - 6.0, 14.0), color: ink, font })
     if !tile.open && at.h >= 31.0 && size.len() <= cells {
-        let _ = v.paint_text(size, ui.PaintText { at: ui.Rect.new(at.x + 4.0, at.y + 14.5, at.w - 6.0, 14.0), color: ink.with_alpha(0.85), font })
+        let _ = v.paint_text(size, ui.PaintText { at: ui.Rect.new(at.x + 4.0, at.y + 14.5, at.w - 6.0, 14.0), color: ink, font })
     }
 }
 
 priv fn outline(s: State, area: ui.Rect, id: u32, width: f32, mut v: ui.View<Msg>) {
     if tile_of(s.scan.tree, s.folder, area, id) is .Some(tile) {
-        let _ = v.paint_rect(ui.PaintRect { at: tile.at, fill: ui.Color.clear(), radius: 1.0, border_w: width, border_color: rgb(0xffffff) })
+        let _ = v.paint_rect(ui.PaintRect { at: tile.at, fill: ui.Color.clear(), border_w: width, border_color: rgb(0xffffff) })
     }
 }
 
@@ -123,6 +96,6 @@ priv fn paint_tip(s: State, area: ui.Rect, id: u32, mut v: ui.View<Msg>) {
     let x = if tile.at.x < right_most { tile.at.x } else { right_most }
     let y = if tile.at.y >= 30.0 { tile.at.y - 28.0 } else if tile.at.bottom() + 28.0 < area.h { tile.at.bottom() + 4.0 } else { tile.at.y + 20.0 }
     let at = ui.Rect.new(if x < 0.0 { 0.0 } else { x }, y, w, 24.0)
-    let _ = v.paint_rect(ui.PaintRect { at, fill: rgb(0x140306), radius: 5.0, border_w: 1.0, border_color: rgb(BLOOD_BRIGHT) })
+    let _ = v.paint_rect(ui.PaintRect { at, fill: rgb(NIGHT), border_w: 1.0, border_color: rgb(BLOOD) })
     let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(at.x + 9.0, at.y + 4.0, at.w - 10.0, 16.0), color: rgb(0xffffff), font: ui.Font.sized(12.0, ui.FACE_MEDIUM) })
 }

@@ -1,0 +1,87 @@
+/// The field that says what is scanned, and the menu it opens: drives, folders scanned before,
+/// and Browse.
+namespace clot
+
+pub const FIELD_H: f32 = 28.0
+priv const ITEM: f32 = 26.0
+priv const HEADING: f32 = 22.0
+priv const MONO: f32 = 12.0
+
+/// `idle` stands in while nothing is scanned.
+pub fn draw_field(s: State, w: f32, idle: str, mut v: ui.View<Msg>) {
+    let open = s.menu is .Some(_)
+    v.stack("target", ui.Box { w: .Fixed(w), h: .Fixed(FIELD_H) }) { mut v =>
+        let name = if s.has_folder() { s.scan.tree.nodes[0].name.clone() } else { idle.clone() }
+        let cells = ((w - 40.0) / (MONO * MONO_LETTER)).to_u64()
+        v.button_box("open", ui.tokens.fit(name, cells, .Middle), .Fill, .Fill, v.style(ui.Style {
+            bg: .Some(rgb(if open { RAISED } else { NIGHT })), hover_bg: .Some(rgb(RAISED)), pressed_bg: .Some(rgb(CHOSEN))
+            border_w: 1.0, border: .Some(rgb(if open { BLOOD } else { 0x4a3d40 })), radius: 2.0
+            pad: ui.Insets { left: 10.0, right: 28.0, top: 6.0, bottom: 6.0 }, color: .Some(rgb(INK)), font: ui.Font.sized(MONO, ui.FACE_MONO)
+        }), .Menu)
+        if open { v.describe(ui.EXPANDED, "") }
+        v.canvas_static("arrow", ui.Size { w, h: FIELD_H }) { mut c =>
+            let (x, y, ink) = (w - 16.0, FIELD_H / 2.0, ui.canvas.StrokeStyle { width: 1.25, ink: rgb(if open { BLOOD_BRIGHT } else { INK_MUTED }) })
+            let tip: f32 = if open { -2.0 } else { 2.0 }
+            c.line(ui.canvas.Pt.new(x - 4.0, y - tip), ui.canvas.Pt.new(x, y + tip), ink)
+            c.line(ui.canvas.Pt.new(x, y + tip), ui.canvas.Pt.new(x + 4.0, y - tip), ink)
+        }
+        v.decorative()
+    }
+}
+
+/// The open menu, `w` wide with its corner at `x`, `y`, over everything else in the window.
+pub fn draw_menu(s: State, x: f32, y: f32, w: f32, mut v: ui.View<Msg>) {
+    let .Some(at) = s.menu else { return }
+    let targets = s.targets()
+    let rows = targets.len().to_u32() + 1
+    let veil = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x000000, 0.35)) })
+    v.stack("menu", ui.Box { style: veil, ..ui.Box.fill() }) { mut v =>
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .Menu)
+        v.key(ui.KeyIn.Down, ui.Mods {}, .Highlight((at + 1) % rows))
+        v.key(ui.KeyIn.Up, ui.Mods {}, .Highlight((at + rows - 1) % rows))
+        v.key(ui.KeyIn.Enter, ui.Mods {}, .Scan(at))
+        v.rect("outside", ui.Box.fill())
+        v.on_click(.Menu)
+        v.decorative()
+        v.col("place", ui.Box { pad: ui.Insets { left: x, top: y }, ..ui.Box.fill() }) { mut v =>
+            let panel = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(rgb(0x100c0d)), border_w: 1.0, border: .Some(rgb(0x4a3d40)), radius: 2.0, pad: ui.Insets.xy(1.0, 5.0) })
+            v.col("panel", ui.Box { w: .Fixed(w), h: .Hug, style: panel }) { mut v =>
+                let cells = ((w - 100.0) / (MONO * MONO_LETTER)).to_u64()
+                if s.drives.len() > 0 { heading(mut v, "drives", "Drives") }
+                for i in 0..targets.len() {
+                    if i == s.drives.len() { heading(mut v, "recent", "Scanned before") }
+                    let now = targets[i] == s.scan.tree.nodes[0].name
+                    item(mut v, i.to_u32(), at, ui.tokens.fit(targets[i], cells, .Middle), if now { "current" } else { "" })
+                }
+                v.spacer("gap", .Fill, .Fixed(4.0))
+                rule(mut v, "line")
+                v.spacer("gap2", .Fill, .Fixed(4.0))
+                item(mut v, rows - 1, at, "Browse...", "Ctrl+O")
+            }
+        }
+    }
+}
+
+priv fn heading(mut v: ui.View<Msg>, key: str, text: str) {
+    v.row(key, ui.Box { h: .Fixed(HEADING), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        v.text_box("text", text, .Hug, .Hug, words(mut v, 11.0, ui.FACE_REGULAR, INK_MUTED))
+    }
+}
+
+/// One row, with a red mark while it is the chosen one and `side` at its right end.
+priv fn item(mut v: ui.View<Msg>, row: u32, at: u32, text: str, side: str) {
+    let on = row == at
+    v.stack("item$row", ui.Box { h: .Fixed(ITEM) }) { mut v =>
+        v.button_box("scan", text, .Fill, .Fill, v.style(ui.Style {
+            bg: .Some(rgb(if on { CHOSEN } else { 0x100c0d })), hover_bg: .Some(rgb(if on { CHOSEN } else { RAISED })), pressed_bg: .Some(rgb(CHOSEN))
+            radius: 0.0, pad: ui.Insets.xy(12.0, 5.0), color: .Some(rgb(INK)), font: ui.Font.sized(MONO, ui.FACE_MONO)
+        }), .Scan(row))
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        v.row("side", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { right: 12.0 } }) { mut v =>
+            v.decorative()
+            v.rect("mark", ui.Box { w: .Fixed(2.0), h: .Fill, style: v.style(ui.Style { bg: .Some(if on { rgb(BLOOD_BRIGHT) } else { ui.Color.clear() }) }) })
+            v.space()
+            if side != "" { v.text_box("text", side, .Hug, .Hug, words(mut v, 11.0, ui.FACE_REGULAR, INK_MUTED)) }
+        }
+    }
+}

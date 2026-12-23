@@ -1,7 +1,7 @@
 namespace clot
 
 priv const MAP_X: f32 = EDGE
-priv const MAP_Y: f32 = TOP + BAND + TABS
+priv const MAP_Y: f32 = TOP + READOUT + TABS
 
 /// The app and the messages its window sent but it has not handled yet.
 priv struct Held { s: State, inbox: Vec<Msg> }
@@ -61,16 +61,19 @@ priv fn find(s: State, path: str) -> u32 {
     ROOT
 }
 
-test "the button opens the folder picker and scans the choice" {
+test "the menu opens the folder picker and scans the choice" {
     provide { std.sys.MemFs, PlainFolders, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
         make_drive()?
         let s = State {}
         let screen = Screen.open(move s)
         ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/drive"]))
-        screen.input(.Activate { id: ui.key("root").child("welcome").child("text").child("pick") })
+        screen.input(.Activate { id: ui.key("root").child("welcome").child("text").child("target").child("open") })
+        assert screen.app.s.menu == .Some(0)
+        // With no drives known, Browse is the only row.
+        screen.input(.Activate { id: menu_row(0) })
         let calls = ui.desktop.MemoryDesktopCtrl.open_calls()
         assert calls.len() == 1 && calls[0].can_choose_directories && !calls[0].can_choose_files
-        assert screen.app.s.scanning && screen.app.s.has_folder()
+        assert screen.app.s.scanning && screen.app.s.has_folder() && screen.app.s.menu == .None
         while screen.app.s.scanning { tell(mut screen.app.s, .Step(screen.app.s.run)) }
         assert screen.app.s.scan.tree.nodes[0].size == 1_000_000
         assert screen.app.s.scan.tree.nodes[0].files == 2
@@ -167,7 +170,7 @@ test "opening a file zooms into its folder, and the path leads back" {
         tell(mut screen.app.s, .Open(zip))
         screen.show()
         assert screen.app.s.folder == find(screen.app.s, "/drive/work/deep") && screen.app.s.selected == .Some(zip)
-        screen.input(.Activate { id: ui.key("root").child("top").child("crumb0") })
+        screen.input(.Activate { id: ui.key("root").child("page").child("top").child("crumb0") })
         assert screen.app.s.folder == ROOT
         tell(mut screen.app.s, .Up)
         assert screen.app.s.folder == ROOT
@@ -187,10 +190,10 @@ test "the main drive is scanned as the window opens" {
     }
 }
 
-priv fn tab(view: u64) -> ui.Input { .Activate { id: ui.key("root").child("tabs").child("tab$view") } }
+priv fn tab(view: u64) -> ui.Input { .Activate { id: ui.key("root").child("page").child("tabs").child("tab$view").child("show") } }
 
 priv fn Screen.shows(screen: Screen, path: [str]) -> bool {
-    let id = ui.key("root")
+    let id = ui.key("root").child("page")
     for name in path { id = id.child(name) }
     screen.w.rect_of(id) is .Some(_)
 }
@@ -258,7 +261,7 @@ test "the vial shows while a scan runs and makes way for the summary" {
         while screen.app.s.scanning { tell(mut screen.app.s, .Step(screen.app.s.run)) }
         screen.show()
         assert !screen.shows(["band", "scan"]) && screen.shows(["band", "summary"])
-        // No drive to speak of, so no drive card.
+        // No drive to speak of, so no drive numbers.
         screen.app.s.summary.drive_total = 0
         screen.show()
         assert !screen.shows(["band", "summary", "drive"])
@@ -272,7 +275,7 @@ test "progress is a percentage only when it is known" {
     assert show_progress(.Some(0.0)) == "0%"
     assert show_progress(.Some(0.478)) == "47%"
     assert show_progress(.Some(1.2)) == "100%"
-    assert show_progress(.None) == "Total unknown, still counting"
+    assert show_progress(.None) == "unknown"
 }
 
 test "the blood stops moving when the scan is done" {
@@ -291,6 +294,8 @@ test "the blood stops moving when the scan is done" {
     }
 }
 
+priv fn menu_row(row: u64) -> ui.Id { ui.key("root").child("menu").child("place").child("panel").child("item$row").child("scan") }
+
 test "the menu offers drives first, then folders scanned before, each once" {
     provide { std.sys.MemFs, PlainFolders, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
         for i in 0..8u64 { std.sys.Fs.make_dir_all("/d$i")? }
@@ -308,5 +313,42 @@ test "the menu offers drives first, then folders scanned before, each once" {
         ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/gone"]))
         tell(mut s, .Pick)
         assert !s.targets().contains("/gone")
+    }
+}
+
+test "arrow keys and Enter choose from the menu, and Escape only closes it" {
+    provide { std.sys.MemFs, PlainFolders, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
+        make_drive()?
+        let s = State { home: "/drive", drives: ["/drive", "/drive/work"] }
+        tell(mut s, .Home)
+        while s.scanning { tell(mut s, .Step(s.run)) }
+        tell(mut s, .Select(1))
+        let screen = Screen.open(move s)
+        screen.click(FIELD_X + 20.0, TOP / 2.0)
+        assert screen.app.s.menu == .Some(0)
+        screen.input(.Key { key: .Up })
+        assert screen.app.s.menu == .Some(2)
+        screen.input(.Key { key: .Escape })
+        assert screen.app.s.menu == .None && screen.app.s.selected == .Some(1)
+        screen.click(FIELD_X + 20.0, TOP / 2.0)
+        screen.input(.Key { key: .Down })
+        screen.input(.Key { key: .Enter })
+        assert screen.app.s.menu == .None && screen.app.s.scan.tree.nodes[0].name == "/drive/work"
+    }
+}
+
+test "a click beside the open menu closes it and touches nothing under it" {
+    provide { std.sys.MemFs, PlainFolders, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
+        make_drive()?
+        let s = scanned("/drive")
+        let screen = Screen.open(move s)
+        tell(mut screen.app.s, .Menu)
+        screen.show()
+        screen.input(.Move { x: 700.0, y: MAP_Y + 200.0 })
+        assert screen.app.s.hover == .None
+        screen.click(700.0, MAP_Y + 200.0)
+        assert screen.app.s.menu == .None && screen.app.s.selected == .None
+        screen.click(700.0, MAP_Y + 200.0)
+        assert screen.app.s.selected is .Some(_)
     }
 }
