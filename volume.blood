@@ -5,7 +5,8 @@ namespace clot
 pub shareable service Volume {
     /// Opens the drive a path starts with, for reading only.
     fn open(root: str) -> Option<u64>
-    /// Fills `buf` from `at` bytes into the drive.
+    /// Fills `buf` from `at` bytes into the drive. Both have to be whole sectors, and `buf` has to
+    /// start at a round address, because the drive writes straight into it.
     fn read(handle: u64, at: u64, mut buf: [u8]) -> bool
     fn close(handle: u64)
 }
@@ -15,6 +16,38 @@ priv const CHUNK: u64 = 1_048_576
 /// Unused parts of the table shorter than this are read anyway, because skipping costs more.
 priv const WORTH_SKIPPING: u64 = 262_144
 priv const PIECE: u64 = 65_536
+
+/// The coarsest address and size any drive asks for.
+priv const ROUND: u64 = 4096
+
+/// An open drive and the memory it is read into.
+priv struct Reader { handle: u64, buf: Vec<u8>, from: u64 }
+
+/// Opens a drive, and finds where in the memory a round address is by trying: Windows refuses a
+/// read into any other.
+priv fn Reader.open(root: str, room: u64) -> Option<Reader> needs { Volume } {
+    let r = Reader { handle: Volume.open(root) ?? { return .None }, buf: Vec.filled(room + ROUND * 2, 0u8), from: 0 }
+    while r.from < ROUND {
+        if Volume.read(r.handle, 0, mut r.buf.slice_mut(r.from, r.from + ROUND)) { return .Some(r) }
+        r.from += 16
+    }
+    Volume.close(r.handle)
+    .None
+}
+
+/// Reads `bytes` from `at`, which end up at `r.from`.
+priv fn Reader.read(mut r: Reader, at: u64, bytes: u64) -> bool needs { Volume } {
+    let whole = (bytes + ROUND - 1) / ROUND * ROUND
+    r.from + whole <= r.buf.len() && Volume.read(r.handle, at, mut r.buf.slice_mut(r.from, r.from + whole))
+}
+
+/// Reads and opens the one record that is `at` bytes into the drive, which ends up at the answer.
+priv fn Reader.record(mut r: Reader, at: u64, l: Layout) -> Option<u64> needs { Volume } {
+    let inside = at % ROUND
+    if !r.read(at - inside, inside + l.record) { return .None }
+    let from = r.from + inside
+    if open_record(mut r.buf.slice_mut(0, r.buf.len()), from, l.record) { .Some(from) } else { .None }
+}
 
 priv struct Table { runs: Vec<Run>, bytes: u64, used: Vec<u8> }
 
@@ -26,9 +59,9 @@ priv struct Stretch { record: u64, disk: u64, bytes: u64 }
 /// caller can scan folder by folder instead.
 pub fn Scan.of_drive(root: str) -> Option<Scan> needs { Volume, Folders, std.tasks.Tasks } {
     if !is_drive_root(root) { return .None }
-    let h = Volume.open(root) ?? { return .None }
-    let table = find_table(h)
-    Volume.close(h)
+    let r = Reader.open(root, CHUNK) ?? { return .None }
+    let table = find_table(mut r)
+    Volume.close(r.handle)
     let .Some((l, t)) = table else { return .None }
     let stretches = plan_reads(l, t) ?? { return .None }
     let next = std.sync.Atomic.new<u64>(0)
@@ -39,13 +72,12 @@ pub fn Scan.of_drive(root: str) -> Option<Scan> needs { Volume, Folders, std.tas
 }
 
 /// Finds every part of the table, and which of its records are in use.
-priv fn find_table(h: u64) -> Option<(Layout, Table)> needs { Volume } {
-    let boot: Vec<u8> = Vec.filled(4096, 0u8)
-    if !Volume.read(h, 0, mut boot.slice_mut(0, 4096)) { return .None }
-    let l = read_layout(boot.view_of()) ?? { return .None }
-    let size = if l.record > 4096 { l.record } else { 4096 }
-    let first: Vec<u8> = Vec.filled(size, 0u8)
-    if !Volume.read(h, l.table, mut first.slice_mut(0, size)) || !open_record(mut first.slice_mut(0, size), 0, l.record) { return .None }
+priv fn find_table(mut r: Reader) -> Option<(Layout, Table)> needs { Volume } {
+    if !r.read(0, ROUND) { return .None }
+    let l = read_layout(r.buf[r.from..r.from + ROUND]) ?? { return .None }
+    let at = r.record(l.table, l) ?? { return .None }
+    // A copy, because following the list reads other records into the same memory.
+    let first: Vec<u8> = [r.buf[i] for i in at..at + l.record]
     let t = Table { runs: [], bytes: 0, used: [] }
     let used_runs: Vec<Run> = []
     let used_bytes: u64 = 0
@@ -59,19 +91,19 @@ priv fn find_table(h: u64) -> Option<(Layout, Table)> needs { Volume } {
             used_runs = a.runs(first.view_of(), l.cluster) ?? { return .None }
             used_bytes = std.bytes.load_u64_le(first.view_of(), a.at + 48)
         } else if a.kind == ATTR_LIST {
-            list = read_contents(h, first.view_of(), a, l) ?? { return .None }
+            list = read_contents(mut r, first.view_of(), a, l) ?? { return .None }
         }
         next = next_attr(first.view_of(), a, 0, l.record)
     }
-    if !follow_list(h, l, list, mut t.runs, mut used_runs) || !covers(t.runs, t.bytes) { return .None }
+    if !follow_list(mut r, l, list, mut t.runs, mut used_runs) || !covers(t.runs, t.bytes) { return .None }
     if used_bytes >= t.bytes / l.record / 8 && used_bytes < 1 << 32 && covers(used_runs, used_bytes) {
-        t.used = read_runs(h, used_runs, used_bytes, l) ?? []
+        t.used = read_runs(mut r, used_runs, used_bytes, l) ?? []
     }
     .Some((l, t))
 }
 
 /// A table in very many parts lists the rest of them in records of its own.
-priv fn follow_list(h: u64, l: Layout, list: Vec<u8>, mut table: Vec<Run>, mut used: Vec<Run>) -> bool needs { Volume } {
+priv fn follow_list(mut r: Reader, l: Layout, list: Vec<u8>, mut table: Vec<Run>, mut used: Vec<Run>) -> bool needs { Volume } {
     let at: u64 = 0
     let done: Vec<u64> = [0]
     while at + 26 <= list.len() {
@@ -82,18 +114,15 @@ priv fn follow_list(h: u64, l: Layout, list: Vec<u8>, mut table: Vec<Run>, mut u
         if (kind == ATTR_DATA || kind == ATTR_BITMAP) && !done.contains(record) {
             done.push(record)
             let place = find_in(table, record * l.record) ?? { return false }
-            let size = if l.record > 4096 { l.record } else { 4096 }
-            let buf: Vec<u8> = Vec.filled(size, 0u8)
-            let inside = place % size
-            if !Volume.read(h, place - inside, mut buf.slice_mut(0, size)) || !open_record(mut buf.slice_mut(0, size), inside, l.record) { return false }
-            let next = first_attr(buf.view_of(), inside, l.record)
+            let from = r.record(place, l) ?? { return false }
+            let next = first_attr(r.buf.view_of(), from, l.record)
             while next is .Some(a) {
                 if a.kind == ATTR_DATA && !a.named {
-                    table.append_copy(a.runs(buf.view_of(), l.cluster) ?? { return false })
+                    table.append_copy(a.runs(r.buf.view_of(), l.cluster) ?? { return false })
                 } else if a.kind == ATTR_BITMAP {
-                    used.append_copy(a.runs(buf.view_of(), l.cluster) ?? { return false })
+                    used.append_copy(a.runs(r.buf.view_of(), l.cluster) ?? { return false })
                 }
-                next = next_attr(buf.view_of(), a, inside, l.record)
+                next = next_attr(r.buf.view_of(), a, from, l.record)
             }
         }
         at += len
@@ -103,21 +132,22 @@ priv fn follow_list(h: u64, l: Layout, list: Vec<u8>, mut table: Vec<Run>, mut u
     true
 }
 
-priv fn read_contents(h: u64, buf: [u8], a: Attr, l: Layout) -> Option<Vec<u8>> needs { Volume } {
+priv fn read_contents(mut r: Reader, buf: [u8], a: Attr, l: Layout) -> Option<Vec<u8>> needs { Volume } {
     if a.inside(buf) is .Some((from, to)) { return .Some([buf[i] for i in from..to]) }
     let runs = a.runs(buf, l.cluster) ?? { return .None }
     let bytes = std.bytes.load_u64_le(buf, a.at + 48)
     if bytes > 16_777_216 || !covers(runs, bytes) { return .None }
-    read_runs(h, runs, bytes, l)
+    read_runs(mut r, runs, bytes, l)
 }
 
-priv fn read_runs(h: u64, runs: Vec<Run>, bytes: u64, l: Layout) -> Option<Vec<u8>> needs { Volume } {
+priv fn read_runs(mut r: Reader, runs: Vec<Run>, bytes: u64, l: Layout) -> Option<Vec<u8>> needs { Volume } {
     let out: Vec<u8> = Vec.filled((bytes + l.cluster - 1) / l.cluster * l.cluster, 0u8)
     for run in runs {
         let at: u64 = 0
         while at < run.bytes && run.from + at < out.len() {
             let n = least(CHUNK, least(run.bytes - at, out.len() - run.from - at))
-            if !Volume.read(h, run.disk + at, mut out.slice_mut(run.from + at, run.from + at + n)) { return .None }
+            if !r.read(run.disk + at, n) { return .None }
+            for i in 0..n { out[run.from + at + i] = r.buf[r.from + i] }
             at += n
         }
     }
@@ -179,32 +209,29 @@ priv fn is_used(used: Vec<u8>, record: u64, count: u64) -> bool {
 /// One thread's share: takes the next stretch until none is left.
 priv fn read_stretches(root: str, l: Layout, all: [Stretch], next: std.sync.Atomic<u64>, failed: std.sync.Atomic<bool>) -> Batch needs { Volume } {
     let out = Batch {}
-    let h = Volume.open(root) ?? {
+    let r = Reader.open(root, CHUNK) ?? {
         failed.store(true, .Release)
         return out
     }
-    let buf: Vec<u8> = Vec.filled(CHUNK, 0u8)
     while !failed.load(.Relaxed) {
         let i = next.fetch_add(1, .Relaxed)
         if i >= all.len { break }
         let s = all[i]
-        // Drives are read in whole sectors, and the table may end inside one.
-        let whole = (s.bytes + 4095) / 4096 * 4096
-        if !Volume.read(h, s.disk, mut buf.slice_mut(0, whole)) {
+        if !r.read(s.disk, s.bytes) {
             failed.store(true, .Release)
             break
         }
-        for r in 0..s.bytes / l.record {
-            let at = r * l.record
-            if std.bytes.load_u32_le(buf.view_of(), at) != FILE_MARK { continue }
-            if open_record(mut buf.slice_mut(0, whole), at, l.record) {
-                read_entry(buf.view_of(), at, (s.record + r).to_u32(), l, mut out)
+        for n in 0..s.bytes / l.record {
+            let at = r.from + n * l.record
+            if std.bytes.load_u32_le(r.buf.view_of(), at) != FILE_MARK { continue }
+            if open_record(mut r.buf.slice_mut(0, r.buf.len()), at, l.record) {
+                read_entry(r.buf.view_of(), at, (s.record + n).to_u32(), l, mut out)
             } else {
                 out.unreadable += 1
             }
         }
     }
-    Volume.close(h)
+    Volume.close(r.handle)
     out
 }
 

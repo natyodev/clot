@@ -3,6 +3,9 @@
 namespace clot
 
 priv const GENERIC_READ: u32 = 0x8000_0000
+/// Reads straight from the drive. Going through the memory Windows keeps for files is slower the
+/// first time, and would push out what other programs keep there.
+priv const NO_BUFFERING: u32 = 0x2000_0000
 
 priv shareable extern service WinDrive {
     @target(os = "windows")
@@ -15,7 +18,7 @@ pub layer WinVolume: Volume needs { WinSys, WinDrive } {
             let name: Vec<u16> = []
             for b in std.bytes.of_str("\\\\.\\${root[0..2]}") { name.push(b.to_u16()) }
             name.push(0)
-            let h = WinSys.create_file(name.view_of(), GENERIC_READ, SHARE_ALL, .None, OPEN_EXISTING, 0, 0)
+            let h = WinSys.create_file(name.view_of(), GENERIC_READ, SHARE_ALL, .None, OPEN_EXISTING, NO_BUFFERING, 0)
             if h == NO_HANDLE { .None } else { .Some(h) }
         } else {
             .None
