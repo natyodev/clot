@@ -1,0 +1,128 @@
+/// The views beside the map: the biggest files, bytes per file type, and folders tools can remake.
+namespace clot
+
+priv const ROW: f32 = 40.0
+/// Room above the rows for the line that says what they are.
+priv const ABOUT: f32 = 26.0
+
+/// One line of a list, ready to paint.
+priv struct Row { id: u32, name: str, about: str, color: ui.Color }
+
+pub fn draw_biggest(s: State, area: ui.Rect, mut v: ui.View<Msg>) {
+    let t = s.scan.tree
+    let rows = [Row {
+        id, name: t.nodes[id.to_u64()].name.clone(), about: t.path(t.parent(id) ?? ROOT)
+        color: type_color(file_type(t.nodes[id.to_u64()].name))
+    } for id in s.biggest]
+    draw_rows(s, area, "The biggest single files. Click to select, double-click to see one on the map.", rows, mut v)
+}
+
+pub fn draw_rebuildable(s: State, area: ui.Rect, mut v: ui.View<Msg>) {
+    let t = s.scan.tree
+    let rows = [Row { id: hint.id, name: hint.reason.clone(), about: t.path(hint.id), color: rgb(BLOOD) } for hint in s.rebuildable]
+    draw_rows(s, area, "Only a hint: programs can usually make these folders again. Check before you remove anything.", rows, mut v)
+}
+
+priv fn draw_rows(s: State, area: ui.Rect, about: str, rows: Vec<Row>, mut v: ui.View<Msg>) {
+    let tall = area.h - ABOUT
+    v.col("list", ui.Box { style: v.style(ui.Style { clip_children: true }), w: .Fixed(area.w), h: .Fixed(area.h) }) { mut v =>
+        paint_splatter(mut v, area, 9)
+        let line = if s.scanning { "Still bleeding. This list fills in when the scan is done." } else if rows.len() == 0 { "Nothing found in this scan." } else { about }
+        v.text_box("about", line, .Fixed(area.w), .Fixed(ABOUT), words(mut v, 13.0, ui.FACE_REGULAR, INK_MUTED))
+        if s.scanning || rows.len() == 0 { return }
+        v.scroll("scroll", ui.Box { w: .Fixed(area.w), h: .Fixed(tall) }) { mut v =>
+            let size = ui.Box { w: .Fixed(area.w), h: .Fixed(rows.len().to_f32() * ROW) }
+            v.stack("rows", size) { mut v =>
+                v.col("under", size) { mut v =>
+                    for i in 0..rows.len() {
+                        let on = s.selected == .Some(rows[i].id)
+                        if !on && s.hover != .Some(rows[i].id) { continue }
+                        let _ = v.paint_rect(ui.PaintRect {
+                            at: ui.Rect.new(0.0, i.to_f32() * ROW + 1.0, area.w - 14.0, ROW - 2.0), fill: rgb(if on { 0x5a0c15 } else { 0x33090f }), radius: 7.0
+                            border_w: if on { 1.0 } else { 0.0 }, border_color: rgb(BLOOD_BRIGHT)
+                        })
+                    }
+                }
+                v.col_rev("text", (s.run << 28) | area.w.to_u64(), size) { mut v =>
+                    let most = s.scan.tree.nodes[rows[0].id.to_u64()].size
+                    for i in 0..rows.len() { paint_row(s.scan.tree, rows[i], i.to_f32() * ROW, area.w - 14.0, most, mut v) }
+                }
+            }
+            v.on_input { move e => rows_input(s, rows, e) }
+        }
+    }
+}
+
+priv fn rows_input(s: State, rows: Vec<Row>, e: ui.InputEvent) -> ui.Reply<Msg> {
+    let at = if e.y < 0.0 { rows.len() } else { (e.y / ROW).to_u64() }
+    let under: Option<u32> = if at < rows.len() { .Some(rows[at].id) } else { .None }
+    match e.kind {
+        .Move => if under == s.hover { .Pass } else { .Send(.Hover(under)) }
+        .Leave => .Send(.Hover(.None))
+        .Down { button: .Left, clicks } => {
+            let .Some(id) = under else { return .Pass }
+            if clicks % 2 == 0 { .Send(.ShowOnMap(id)) } else { .Send(.Select(id)) }
+        }
+        _ => .Pass
+    }
+}
+
+priv fn paint_row(t: Tree, row: Row, y: f32, w: f32, most: u64, mut v: ui.View<Msg>) {
+    let size = t.nodes[row.id.to_u64()].size
+    let bar_w: f32 = 150.0
+    let text_w = w - bar_w - 130.0
+    let share = if most == 0 { 0.0 } else { (size.to_f64() / most.to_f64()).to_f32() }
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(8.0, y + 13.0, 14.0, 14.0), fill: row.color, radius: 7.0 })
+    paint_bar(mut v, ui.Rect.new(w - bar_w - 10.0, y + 14.0, bar_w, 12.0), share, rgb(BLOOD))
+    let name = ui.tokens.fit(row.name, (text_w / (13.5 * LETTER)).to_u64(), .Middle)
+    let about = ui.tokens.fit(row.about, (text_w / (12.0 * LETTER)).to_u64(), .Middle)
+    put_words(mut v, name, ui.Rect.new(32.0, y + 3.0, text_w, 18.0), 13.5, ui.FACE_SEMIBOLD, INK)
+    put_words(mut v, about, ui.Rect.new(32.0, y + 20.0, text_w, 16.0), 12.0, ui.FACE_REGULAR, INK_MUTED)
+    let right = ui.Font.aligned(13.5, ui.FACE_BOLD, .Right)
+    let _ = v.paint_text(show_size(size), ui.PaintText { at: ui.Rect.new(w - bar_w - 110.0, y + 11.0, 88.0, 18.0), color: rgb(0xffffff), font: right })
+}
+
+priv fn put_words(mut v: ui.View<Msg>, text: str, at: ui.Rect, size: f32, face: u8, ink: u32) {
+    let _ = v.paint_text(text, ui.PaintText { at, color: rgb(ink), font: ui.Font.sized(size, face) })
+}
+
+/// A little tube holding `share` of its length in `color`.
+priv fn paint_bar(mut v: ui.View<Msg>, at: ui.Rect, share: f32, color: ui.Color) {
+    let half = at.h / 2.0
+    let _ = v.paint_rect(ui.PaintRect { at, fill: rgb(0x2a080d), radius: half, border_w: 1.0, border_color: rgb(0x5a1119) })
+    if share <= 0.0 { return }
+    // Never wider than its share, apart from a speck that shows it is not nothing.
+    let w = std.num.max<f32>(at.w * ui.clamp01(share), 3.0)
+    let tall = std.num.min<f32>(at.h, w)
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(at.x, at.y + half - tall / 2.0, w, tall), fill: color, radius: tall / 2.0 })
+    if w < at.h * 1.5 { return }
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(at.x + half, at.y + at.h * 0.16, w - at.h, at.h * 0.2), fill: ui.Color.from_rgb(0xffffff, 0.35), radius: at.h * 0.1 })
+}
+
+/// Bytes per file type over the whole scan, whatever folder the map shows.
+pub fn draw_types(s: State, area: ui.Rect, mut v: ui.View<Msg>) {
+    let total: u64 = 0
+    for bytes in s.summary.by_type { total += bytes }
+    let size = ui.Box { w: .Fixed(area.w), h: .Fixed(area.h) }
+    v.col("types", ui.Box { style: v.style(ui.Style { clip_children: true }), ..size }) { mut v =>
+        paint_splatter(mut v, area, 14)
+        put_words(mut v, if total == 0 { "No files counted yet." } else { "Everything in this scan, by type of file." }, ui.Rect.new(0.0, 0.0, area.w, 20.0), 13.0, ui.FACE_REGULAR, INK_MUTED)
+        if total == 0 { return }
+        let row = std.num.min<f32>((area.h - ABOUT) / FILE_TYPES.len().to_f32(), 78.0)
+        for i in 0..FILE_TYPES.len() {
+            let y = ABOUT + row * i.to_f32()
+            let bytes = s.summary.by_type[i]
+            let share = (bytes.to_f64() / total.to_f64()).to_f32()
+            put_words(mut v, FILE_TYPES[i].label(), ui.Rect.new(4.0, y, 200.0, 22.0), 15.0, ui.FACE_SEMIBOLD, INK)
+            let _ = v.paint_text("${show_size(bytes)}   ${show_share(bytes, total)}", ui.PaintText { at: ui.Rect.new(area.w - 264.0, y, 260.0, 22.0), color: rgb(0xffffff), font: ui.Font.aligned(15.0, ui.FACE_BOLD, .Right) })
+            paint_bar(mut v, ui.Rect.new(0.0, y + 23.0, area.w, std.num.min<f32>(row - 32.0, 16.0)), share, type_color(FILE_TYPES[i]))
+        }
+    }
+}
+
+/// A share in percent with one decimal.
+pub fn show_share(part: u64, total: u64) -> str {
+    if part > 0 && part.to_f64() / total.to_f64() < 0.0005 { return "under 0.1%" }
+    let tenths = (part.to_f64() / total.to_f64() * 1000.0 + 0.5).to_u64()
+    "${tenths / 10}.${tenths % 10}%"
+}

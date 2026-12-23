@@ -1,0 +1,8 @@
+namespace clot
+
+test "shares are percentages with one decimal" {
+    assert show_share(615, 1000) == "61.5%"
+    assert show_share(1, 1) == "100.0%"
+    assert show_share(0, 1000) == "0.0%"
+    assert show_share(1, 1_000_000) == "under 0.1%"
+}

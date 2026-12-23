@@ -1,6 +1,7 @@
 namespace clot
 
-priv const MAP_X: f32 = SIDE + EDGE * 2.0
+priv const MAP_X: f32 = EDGE
+priv const MAP_Y: f32 = TOP + BAND + TABS
 
 /// The app and the messages its window sent but it has not handled yet.
 priv struct Held { s: State, inbox: Vec<Msg> }
@@ -66,13 +67,13 @@ test "the button opens the folder picker and scans the choice" {
         let s = State {}
         let screen = Screen.open(move s)
         ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/drive"]))
-        screen.input(.Activate { id: ui.key("root").child("welcome").child("pick") })
+        screen.input(.Activate { id: ui.key("root").child("welcome").child("text").child("pick") })
         let calls = ui.desktop.MemoryDesktopCtrl.open_calls()
         assert calls.len() == 1 && calls[0].can_choose_directories && !calls[0].can_choose_files
         assert screen.app.s.scanning && screen.app.s.has_folder()
         while screen.app.s.scanning { tell(mut screen.app.s, .Step(screen.app.s.run)) }
         assert screen.app.s.scan.tree.nodes[0].size == 1_000_000
-        assert status(screen.app.s) == "976.6 KB in 2 files"
+        assert screen.app.s.scan.tree.nodes[0].files == 2
     }
 }
 
@@ -92,7 +93,7 @@ test "a folder that cannot be scanned says why and keeps the old scan" {
         let s = scanned("/drive")
         ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/gone"]))
         tell(mut s, .Pick)
-        assert status(s).starts_with("Cannot scan /gone")
+        assert s.note.starts_with("Cannot scan /gone")
         assert s.scan.tree.nodes[0].size == 1_000_000
     }
 }
@@ -138,16 +139,16 @@ test "the map points, selects, zooms in and goes back up" {
         let screen = Screen.open(move s)
 
         // `work` is the biggest, so it fills the left. Its top strip is its own name.
-        screen.input(.Move { x: MAP_X + 100.0, y: TOP + 8.0 })
+        screen.input(.Move { x: MAP_X + 100.0, y: MAP_Y + 8.0 })
         assert screen.app.s.hover == .Some(work)
-        screen.input(.Move { x: MAP_X + 100.0, y: TOP + 300.0 })
+        screen.input(.Move { x: MAP_X + 100.0, y: MAP_Y + 300.0 })
         assert screen.app.s.hover == .Some(zip)
-        screen.input(.Move { x: 20.0, y: TOP + 300.0 })
+        screen.input(.Move { x: 4.0, y: MAP_Y + 300.0 })
         assert screen.app.s.hover == .None
 
-        screen.click(MAP_X + 100.0, TOP + 8.0)
+        screen.click(MAP_X + 100.0, MAP_Y + 8.0)
         assert screen.app.s.selected == .Some(work) && screen.app.s.folder == ROOT
-        screen.click(MAP_X + 100.0, TOP + 8.0)
+        screen.click(MAP_X + 100.0, MAP_Y + 8.0)
         assert screen.app.s.folder == work
 
         screen.input(.Key { key: .Backspace })
@@ -186,6 +187,31 @@ test "the main drive is scanned as the window opens" {
     }
 }
 
+priv fn tab(view: u64) -> ui.Input { .Activate { id: ui.key("root").child("tabs").child("tab$view") } }
+
+priv fn Screen.shows(screen: Screen, path: [str]) -> bool {
+    let id = ui.key("root")
+    for name in path { id = id.child(name) }
+    screen.w.rect_of(id) is .Some(_)
+}
+
+test "each tab fills the window with its own view" {
+    provide { std.sys.MemFs, PlainFolders, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
+        make_drive()?
+        let s = scanned("/drive")
+        let screen = Screen.open(move s)
+        assert screen.shows(["view", "map"]) && !screen.shows(["view", "side"])
+        screen.input(tab(1))
+        assert screen.app.s.view == .Biggest && screen.shows(["view", "list"]) && !screen.shows(["view", "map"])
+        screen.input(tab(2))
+        assert screen.app.s.view == .Types && screen.shows(["view", "types"]) && !screen.shows(["view", "list"])
+        screen.input(tab(3))
+        assert screen.app.s.view == .Rebuildable && screen.shows(["view", "list"])
+        screen.input(tab(0))
+        assert screen.app.s.view == .Map && screen.shows(["view", "map"])
+    }
+}
+
 test "the biggest files are found when their tab opens and again after a rescan" {
     provide { std.sys.MemFs, PlainFolders, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
         make_drive()?
@@ -199,6 +225,54 @@ test "the biggest files are found when their tab opens and again after a rescan"
         while s.scanning { tell(mut s, .Step(s.run)) }
         assert s.biggest.len() == 3 && s.biggest[0] == find(s, "/drive/huge.iso")
     }
+}
+
+test "a click on a row selects it and a double click shows it on the map" {
+    provide { std.sys.MemFs, PlainFolders, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
+        make_drive()?
+        let s = scanned("/drive")
+        let zip = find(s, "/drive/work/deep/data.zip")
+        let screen = Screen.open(move s)
+        screen.input(tab(1))
+        let y = MAP_Y + 46.0
+        screen.click(MAP_X + 100.0, y)
+        assert screen.app.s.selected == .Some(zip) && screen.app.s.view == .Biggest
+        screen.click(MAP_X + 100.0, y)
+        assert screen.app.s.view == .Map && screen.app.s.selected == .Some(zip)
+        assert screen.app.s.folder == find(screen.app.s, "/drive/work/deep")
+    }
+}
+
+test "the vial shows while a scan runs and makes way for the summary" {
+    provide { std.sys.MemFs, PlainFolders, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
+        make_drive()?
+        let s = State {}
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/drive"]))
+        tell(mut s, .Pick)
+        s.summary.progress = .None
+        let screen = Screen.open(move s)
+        assert screen.shows(["band", "scan", "vial"]) && !screen.shows(["band", "summary"])
+        screen.app.s.summary.progress = .Some(0.5)
+        screen.show()
+        assert screen.shows(["band", "scan", "vial"])
+        while screen.app.s.scanning { tell(mut screen.app.s, .Step(screen.app.s.run)) }
+        screen.show()
+        assert !screen.shows(["band", "scan"]) && screen.shows(["band", "summary"])
+        // No drive to speak of, so no drive card.
+        screen.app.s.summary.drive_total = 0
+        screen.show()
+        assert !screen.shows(["band", "summary", "drive"])
+        screen.app.s.summary.drive_total = 1000
+        screen.show()
+        assert screen.shows(["band", "summary", "drive"])
+    }
+}
+
+test "progress is a percentage only when it is known" {
+    assert show_progress(.Some(0.0)) == "0%"
+    assert show_progress(.Some(0.478)) == "47%"
+    assert show_progress(.Some(1.2)) == "100%"
+    assert show_progress(.None) == "Total unknown, still counting"
 }
 
 test "the blood stops moving when the scan is done" {
