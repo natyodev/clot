@@ -1,6 +1,21 @@
 /// What the window shows and how it changes. Drawing is in `view.blood`.
 namespace clot
 
+/// What fills the window under the summary.
+@derive(Copy, Eq)
+pub enum View { Map, Biggest, Types, Rebuildable }
+
+pub const VIEWS: [View; 4] = [.Map, .Biggest, .Types, .Rebuildable]
+
+pub fn View.label(view: View) -> str {
+    match view {
+        .Map => "Map"
+        .Biggest => "Biggest files"
+        .Types => "File types"
+        .Rebuildable => "Can be rebuilt"
+    }
+}
+
 @derive(Copy, Eq)
 pub enum Msg {
     /// Scans the main drive, as the window opens.
@@ -15,6 +30,11 @@ pub enum Msg {
     Open(u32)
     Up
     Clear
+    Show(View)
+    /// Selects an item on the map, in the folder it is in.
+    ShowOnMap(u32)
+    /// Moves the blood while a scan runs. Like `Step`, it names its scan.
+    Beat(u64)
 }
 
 pub struct State {
@@ -31,6 +51,14 @@ pub struct State {
     /// Goes up whenever the map has to be laid out again.
     pub rev: u64 = 0
     pub run: u64 = 0
+    pub view: View = .Map
+    /// The rows of two of the views, and the scan each was worked out for.
+    pub biggest: Vec<u32> = []
+    pub rebuildable: Vec<Hint> = []
+    priv biggest_run: u64 = 0
+    priv rebuildable_run: u64 = 0
+    /// The scan whose blood is moving.
+    priv beating: u64 = 0
     priv laid_out: u64 = 0
 }
 
@@ -38,6 +66,8 @@ priv const BATCH: u64 = 200
 /// How long one step reads before the window gets a turn, and how often the map catches up.
 priv const STEP_NS: u64 = 20_000_000
 priv const LAYOUT_NS: u64 = 250_000_000
+priv const BEAT_MS: i64 = 33
+priv const ROWS: u64 = 100
 
 /// Whether a folder has been chosen yet.
 pub fn State.has_folder(s: State) -> bool { s.scan.tree.nodes[0].name != "" }
@@ -51,7 +81,9 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Folde
         .Pick => if ask_for_folder(mut s) is .Some(path) { start(mut s, path, mut cmds) }
         .Rescan => if s.has_folder() {
             let path = s.scan.tree.nodes[0].name.clone()
+            let view = s.view
             start(mut s, path, mut cmds)
+            s.view = view
         }
         .Step(run) => if run == s.run && s.scanning { read_more(mut s, mut cmds) }
         .Select(id) => s.selected = .Some(id)
@@ -70,10 +102,39 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Folde
             s.selected = .Some(from)
         }
         .Clear => s.selected = .None
+        .Show(view) => {
+            s.view = view
+            s.hover = .None
+        }
+        .ShowOnMap(id) => {
+            go_to(mut s, s.scan.tree.parent(id) ?? ROOT)
+            if id != ROOT { s.selected = .Some(id) }
+        }
+        .Beat(run) => if run == s.run && s.scanning { cmds.after(std.time.millis(BEAT_MS), .Beat(run)) }
+    }
+    if s.scanning && s.beating != s.run {
+        s.beating = s.run
+        cmds.after(std.time.millis(BEAT_MS), .Beat(s.run))
+    }
+    fill_rows(mut s)
+}
+
+/// Works out the rows of the open view once per finished scan, because it walks the whole tree.
+priv fn fill_rows(mut s: State) {
+    if s.scanning { return }
+    if s.view == .Biggest && s.biggest_run != s.run {
+        s.biggest_run = s.run
+        s.biggest = s.scan.tree.biggest_files(ROWS)
+    }
+    if s.view == .Rebuildable && s.rebuildable_run != s.run {
+        s.rebuildable_run = s.run
+        s.rebuildable = s.scan.tree.rebuildable()
+        s.rebuildable.truncate(ROWS)
     }
 }
 
 priv fn go_to(mut s: State, folder: u32) {
+    s.view = .Map
     s.folder = folder
     s.selected = .None
     s.hover = .None

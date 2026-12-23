@@ -185,3 +185,34 @@ test "the main drive is scanned as the window opens" {
         assert !empty.has_folder() && !empty.scanning
     }
 }
+
+test "the biggest files are found when their tab opens and again after a rescan" {
+    provide { std.sys.MemFs, PlainFolders, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
+        make_drive()?
+        let s = scanned("/drive")
+        assert s.biggest.len() == 0
+        tell(mut s, .Show(.Biggest))
+        assert s.biggest == [find(s, "/drive/work/deep/data.zip"), find(s, "/drive/film.mp4")]
+        std.sys.Fs.write("/drive/huge.iso", [0u8 for _ in 0..900_000])?
+        tell(mut s, .Rescan)
+        assert s.view == .Biggest && s.biggest.len() == 0
+        while s.scanning { tell(mut s, .Step(s.run)) }
+        assert s.biggest.len() == 3 && s.biggest[0] == find(s, "/drive/huge.iso")
+    }
+}
+
+test "the blood stops moving when the scan is done" {
+    provide { std.sys.MemFs, PlainFolders, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
+        make_drive()?
+        let s = scanned("/drive")
+        tell(mut s, .Rescan)
+        let cmds = ui.Cmds.new<Msg>()
+        update(mut s, .Beat(s.run - 1), mut cmds)
+        assert cmds.len() == 0
+        update(mut s, .Beat(s.run), mut cmds)
+        assert cmds.len() == 1
+        while s.scanning { tell(mut s, .Step(s.run)) }
+        update(mut s, .Beat(s.run), mut cmds)
+        assert cmds.len() == 1
+    }
+}
