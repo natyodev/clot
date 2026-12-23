@@ -9,6 +9,6 @@ Package {
         Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
     ]
     ffi: Ffi {
-        symbols: ["CreateFileW", "GetFileInformationByHandleEx", "GetVolumeInformationByHandleW", "GetDiskFreeSpaceExW", "ReadFile", "CloseHandle", "GetLastError"]
+        symbols: ["CreateFileW", "GetFileInformationByHandleEx", "GetVolumeInformationByHandleW", "GetDiskFreeSpaceExW", "ReadFile", "GetLogicalDrives", "GetDriveTypeW", "CloseHandle", "GetLastError"]
     }
 }

@@ -41,6 +41,8 @@ pub struct State {
     /// Scanned when the window opens. Empty starts at the welcome screen instead.
     pub home: str = ""
     pub summary: Summary = Summary {}
+    /// The top folders of the drives in this computer.
+    pub drives: Vec<str> = []
     pub scan: Scan = Scan.none()
     pub scanning: bool = false
     /// The folder that fills the map.
@@ -170,7 +172,7 @@ priv fn start(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) needs { Folders, 
         }
     }
     let now = std.sys.Clock.now()
-    s = State { home: s.home.clone(), scan: move scan, scanning: true, rev: s.rev + 1, run: s.run + 1, began: now, laid_out: now }
+    s = State { home: s.home.clone(), drives: s.drives.clone(), scan: move scan, scanning: true, rev: s.rev + 1, run: s.run + 1, began: now, laid_out: now }
     cmds.after(std.time.millis(0), .Step(s.run))
 }
 

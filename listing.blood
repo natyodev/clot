@@ -31,6 +31,8 @@ pub struct Drive {
 pub shareable service Folders {
     fn list(path: str) -> Listing fails { std.sys.IoError }
     fn drive(path: str) -> Drive
+    /// The top folder of every drive in this computer, network drives left out.
+    fn drives() -> Vec<str>
 }
 
 pub layer PlainFolders: Folders needs { std.sys.Fs } {
@@ -42,4 +44,5 @@ pub layer PlainFolders: Folders needs { std.sys.Fs } {
         }
     }
     fn drive(_path: str) -> Drive { Drive {} }
+    fn drives() -> Vec<str> { ["/"] }
 }

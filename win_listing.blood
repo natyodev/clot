@@ -26,6 +26,10 @@ priv const AT_NAME: u64 = 104
 
 /// Set for drives where one file can have several names, which also have lasting numbers.
 priv const HAS_HARD_LINKS: u32 = 0x0040_0000
+priv const LETTERS: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+priv const DRIVE_REMOVABLE: u32 = 2
+priv const DRIVE_FIXED: u32 = 3
+
 priv const ATTR_DIRECTORY: u32 = 0x10
 
 @derive(Copy)
@@ -41,6 +45,10 @@ priv shareable extern service WinSys {
     priv fn volume_info(handle: u64, name: Option<WinPtr>, name_len: u32, serial: Option<WinPtr>, longest: Option<WinPtr>, @ptr mut flags: [u32], system: Option<WinPtr>, system_len: u32) -> i32 = "GetVolumeInformationByHandleW";
     @target(os = "windows")
     priv fn free_space(@ptr path: [u16], @ptr mut usable: [u64], @ptr mut total: [u64], @ptr mut free: [u64]) -> i32 = "GetDiskFreeSpaceExW";
+    @target(os = "windows")
+    priv fn drive_letters() -> u32 = "GetLogicalDrives";
+    @target(os = "windows")
+    priv fn drive_kind(@ptr root: [u16]) -> u32 = "GetDriveTypeW";
     @target(os = "windows")
     priv fn close(handle: u64) -> i32 = "CloseHandle";
     @target(os = "windows")
@@ -91,6 +99,20 @@ pub layer WinFolders: Folders needs { WinSys } {
             }
         }
         d
+    }
+
+    fn drives() -> Vec<str> {
+        let out: Vec<str> = []
+        if std.os.target() is .Windows {
+            let letters = WinSys.drive_letters()
+            for i in 0..26u32 {
+                if letters & (1u32 << i) == 0 { continue }
+                let root: [u16; 4] = [(65 + i).to_u16(), 58, 92, 0]
+                let kind = WinSys.drive_kind(root)
+                if kind == DRIVE_FIXED || kind == DRIVE_REMOVABLE { out.push("${LETTERS[i.to_u64()..i.to_u64() + 1]}:\\") }
+            }
+        }
+        out
     }
 }
 
