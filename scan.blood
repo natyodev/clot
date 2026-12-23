@@ -1,0 +1,98 @@
+/// Reads folders in small batches and fills the tree, so a window can stay responsive between
+/// batches. Links and junctions are never followed, and the scan stays on one drive.
+namespace clot
+
+pub struct Scan {
+    pub tree: Tree
+    /// Folders that would not open, and items whose size or name could not be read.
+    pub unreadable: u64 = 0
+    pub links: u64 = 0
+    pub other_drives: u64 = 0
+    priv drive: u64
+    priv todo: Vec<u32>
+    /// The folder being read, and how far through its entries the scan is.
+    priv folder: u32 = ROOT
+    priv folder_path: str = ""
+    priv entries: Vec<std.sys.DirEntry> = []
+    priv at: u64 = 0
+    priv small_size: u64 = 0
+    priv small_files: u64 = 0
+}
+
+/// Starts a scan of `folder` without reading what is in it yet.
+pub fn Scan.start(folder: str) -> Scan needs { std.sys.Fs } fails { std.sys.IoError } {
+    let root = std.sys.Fs.resolve(folder)?
+    let st = std.sys.Fs.stat(root)?
+    if st.kind != .Dir { fail std.sys.io(.NotDir, root) }
+    Scan { tree: Tree.new(root), drive: st.dev, todo: [ROOT] }
+}
+
+/// Reads up to `batch` items. Answers `false` once there is nothing left to read.
+pub fn Scan.step(mut s: Scan, batch: u64) -> bool needs { std.sys.Fs } {
+    for _ in 0..batch {
+        if s.at < s.entries.len() {
+            scan_entry(mut s)
+            s.at += 1
+        } else {
+            finish_folder(mut s)
+            if !open_next_folder(mut s) { return false }
+        }
+    }
+    true
+}
+
+priv fn finish_folder(mut s: Scan) {
+    if s.small_files > 0 {
+        let _ = s.tree.add_small_files(s.folder, s.small_size, s.small_files)
+    }
+    s.small_size = 0
+    s.small_files = 0
+    s.entries = []
+    s.at = 0
+}
+
+priv fn open_next_folder(mut s: Scan) -> bool needs { std.sys.Fs } {
+    s.folder = s.todo.pop() ?? { return false }
+    s.folder_path = s.tree.path(s.folder)
+    try {
+        let std.os.DirListing { entries, invalid } = std.sys.Fs.list_lossless(s.folder_path)?
+        s.entries = move entries
+        s.unreadable += invalid.len()
+    } catch {
+        std.sys.IoError { .. } => s.unreadable += 1
+    }
+    true
+}
+
+priv fn scan_entry(mut s: Scan) needs { std.sys.Fs } {
+    let kind = s.entries[s.at].kind
+    if kind == .Symlink { s.links += 1 }
+    if kind == .Symlink || kind == .Other { return }
+    let name = s.entries[s.at].name.clone()
+    let st = try { std.sys.Fs.stat(std.path.join(s.folder_path, name))? } catch {
+        std.sys.IoError { .. } => {
+            s.unreadable += 1
+            return
+        }
+    }
+    match st.kind {
+        .Dir => {
+            // Windows answers drive 0 for a folder it denies access to, which says nothing.
+            if st.dev != 0 && st.dev != s.drive {
+                s.other_drives += 1
+            } else {
+                s.todo.push(s.tree.add_dir(s.folder, name))
+            }
+        }
+        .File => {
+            if st.len >= BIG_FILE {
+                let _ = s.tree.add_file(s.folder, name, st.len)
+            } else {
+                s.small_size += st.len
+                s.small_files += 1
+            }
+        }
+        .Symlink => s.links += 1
+        .Other => {}
+    }
+}
