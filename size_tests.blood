@@ -17,3 +17,10 @@ test "rounding never shows 1024 of a unit" {
 test "the largest possible size does not overflow" {
     assert show_size(std.u64.MAX) == "16384.0 PB"
 }
+
+test "counts get a comma every three digits" {
+    assert show_count(0) == "0"
+    assert show_count(999) == "999"
+    assert show_count(1000) == "1,000"
+    assert show_count(12_345_678) == "12,345,678"
+}

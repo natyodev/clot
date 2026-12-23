@@ -20,3 +20,14 @@ pub fn show_size(bytes: u64) -> str {
 priv fn tenths(bytes: u64, scale: u64) -> u64 {
     bytes / scale * 10 + (bytes % scale * 10 + scale / 2) / scale
 }
+
+/// A count with a comma between thousands.
+pub fn show_count(n: u64) -> str {
+    let digits = "$n"
+    let out = ""
+    for i in 0..digits.len() {
+        if i > 0 && (digits.len() - i) % 3 == 0 { out.push(",") }
+        out.push(digits[i..i + 1])
+    }
+    out
+}
