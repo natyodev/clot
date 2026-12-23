@@ -99,9 +99,6 @@ pub layer MacFolders: Folders needs { MacSys, MacSearch, std.os.Libc, std.sys.Fs
 
     fn drives() -> Vec<str> { mac_drives() }
 
-    /// More threads only wait for each other inside macOS, and take longer than these.
-    fn at_once() -> u64 { 4 }
-
     fn halves(root: str) -> Vec<str> {
         if root == "/" { return ["/", MAC_DATA] }
         if mac_drives().contains(root) { [root.clone()] } else { [] }

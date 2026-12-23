@@ -84,28 +84,9 @@ pub fn Scan.step(mut s: Scan, batch: u64) -> bool needs { Folders, std.sys.Fs, s
     if jobs.len() == 0 { return false }
     let (device, double) = (s.device, s.double.clone())
     let has_ids = s.drive.has_ids
-    let most = Folders.at_once()
-    if most == 0 {
-        let found = std.tasks.par_map_dynamic(jobs.view_of(), 1, |job: Job| -> Found { read_folder(job, device, double, has_ids) })
-        for i in 0..jobs.len() { add_found(mut s, jobs[i], found[i]) }
-    } else {
-        let next = std.sync.Atomic.new<u64>(0)
-        let all = jobs.view_of()
-        let shares = std.tasks.run_workers(std.num.min<u64>(most, jobs.len()), |_w| read_share(all, next, device, double, has_ids))
-        for share in shares { for (i, found) in share { add_found(mut s, jobs[i], found) } }
-    }
+    let found = std.tasks.par_map_dynamic(jobs.view_of(), 1, |job: Job| -> Found { read_folder(job, device, double, has_ids) })
+    for i in 0..jobs.len() { add_found(mut s, jobs[i], found[i]) }
     s.todo.len() > 0
-}
-
-/// One thread's share: takes the next folder until none is left.
-priv fn read_share(all: [Job], next: std.sync.Atomic<u64>, device: u64, double: str, has_ids: bool) -> Vec<(u64, Found)> needs { Folders, std.sys.Fs } {
-    let out: Vec<(u64, Found)> = []
-    while true {
-        let i = next.fetch_add(1, .Relaxed)
-        if i >= all.len { break }
-        out.push((i, read_folder(all[i], device, double, has_ids)))
-    }
-    out
 }
 
 priv fn read_folder(job: Job, device: u64, double: str, has_ids: bool) -> Found needs { Folders, std.sys.Fs } {

@@ -33,8 +33,6 @@ pub shareable service Folders {
     fn drive(path: str) -> Drive
     /// The top folder of every drive in this computer, network drives left out.
     fn drives() -> Vec<str>
-    /// How many folders are worth reading at the same time. 0 means as many as the computer can.
-    fn at_once() -> u64 { 0 }
     /// The drives to read together to scan all of `root` from the system's own list of everything
     /// on them. None when it keeps no such list, or `root` is not a whole drive.
     fn halves(_root: str) -> Vec<str> { [] }
