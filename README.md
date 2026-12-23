@@ -16,7 +16,7 @@ blood build clot.main -o clot
 ## Where things are
 
 - `src/main.blood` starts Clot: it opens the window or runs `--list`.
-- `src/core/` is shared by every system: scanning, the folder tree, the biggest files, file types and sizes.
+- `src/core/` is shared by every system: scanning, the folder tree, the biggest apps and folders, file types and sizes.
 - `src/app/` is the window, also shared by every system.
 - `src/windows/` is only for Windows: listing folders quickly and reading an NTFS drive's file table.
 

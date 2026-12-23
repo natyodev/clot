@@ -1,4 +1,4 @@
-/// The views beside the map: the biggest files, and bytes per file type.
+/// The views beside the map: the biggest apps, games and folders, and bytes per file type.
 namespace clot
 
 priv const ROW: f32 = 28.0
@@ -16,9 +16,9 @@ pub fn draw_biggest(s: State, area: ui.Rect, mut v: ui.View<Msg>) {
     let t = s.scan.tree
     let rows = [Row {
         id, name: t.nodes[id.to_u64()].name.clone(), about: t.path(t.parent(id) ?? ROOT)
-        color: type_color(file_type(t.nodes[id.to_u64()].name))
+        color: clot_color(clotted(t.nodes[id.to_u64()].size, t.nodes[0].size))
     } for id in s.biggest]
-    draw_rows(s, area, "The biggest single files. Click to select, double-click to see one on the map.", rows, mut v)
+    draw_rows(s, area, "Whole apps, games and your own folders, biggest first. Double-click to see one on the map.", rows, mut v)
 }
 
 priv fn draw_rows(s: State, area: ui.Rect, about: str, rows: Vec<Row>, mut v: ui.View<Msg>) {

@@ -213,18 +213,19 @@ test "each tab fills the window with its own view" {
     }
 }
 
-test "the biggest files are found when their tab opens and again after a rescan" {
+test "the biggest folders are found when their tab opens and again after a rescan" {
     provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
         make_drive()?
         let s = scanned("/drive")
         assert s.biggest.len() == 0
         tell(mut s, .Show(.Biggest))
-        assert s.biggest == [find(s, "/drive/work/deep/data.zip"), find(s, "/drive/film.mp4")]
-        std.sys.Fs.write("/drive/huge.iso", [0u8 for _ in 0..900_000])?
+        assert s.biggest == [find(s, "/drive/work")]
+        std.sys.Fs.make_dir_all("/drive/huge")?
+        std.sys.Fs.write("/drive/huge/disk.iso", [0u8 for _ in 0..900_000])?
         tell(mut s, .Rescan)
         assert s.view == .Biggest && s.biggest.len() == 0
         while s.scanning { tell(mut s, .Step(s.run)) }
-        assert s.biggest.len() == 3 && s.biggest[0] == find(s, "/drive/huge.iso")
+        assert s.biggest == [find(s, "/drive/huge"), find(s, "/drive/work")]
     }
 }
 
@@ -232,15 +233,15 @@ test "a click on a row selects it and a double click shows it on the map" {
     provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
         make_drive()?
         let s = scanned("/drive")
-        let zip = find(s, "/drive/work/deep/data.zip")
+        let work = find(s, "/drive/work")
         let screen = Screen.open(move s)
         screen.input(tab(1))
         let y = MAP_Y + 46.0
         screen.click(MAP_X + 100.0, y)
-        assert screen.app.s.selected == .Some(zip) && screen.app.s.view == .Biggest
+        assert screen.app.s.selected == .Some(work) && screen.app.s.view == .Biggest
         screen.click(MAP_X + 100.0, y)
-        assert screen.app.s.view == .Map && screen.app.s.selected == .Some(zip)
-        assert screen.app.s.folder == find(screen.app.s, "/drive/work/deep")
+        assert screen.app.s.view == .Map && screen.app.s.selected == .Some(work)
+        assert screen.app.s.folder == ROOT
     }
 }
 

@@ -10,7 +10,7 @@ pub const VIEWS: [View; 3] = [.Map, .Biggest, .Types]
 pub fn View.label(view: View) -> str {
     match view {
         .Map => "Map"
-        .Biggest => "Biggest files"
+        .Biggest => "Biggest folders"
         .Types => "File types"
     }
 }
@@ -175,7 +175,7 @@ priv fn fill_rows(mut s: State) {
     if s.scanning { return }
     if s.view == .Biggest && s.biggest_run != s.run {
         s.biggest_run = s.run
-        s.biggest = s.scan.tree.biggest_files(ROWS)
+        s.biggest = s.scan.tree.biggest_apps(ROWS)
     }
 }
 
