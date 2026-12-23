@@ -13,6 +13,8 @@ blood build clot.main -o clot
 
 Add `--opt z --lto full` for the build people download. It is about a fifth smaller and scans as fast.
 
+On Windows, link that build with `/subsystem:windows /entry:mainCRTStartup`, or a console opens beside the window. `clot --list` then prints only into a file or a pipe, such as `clot --list C:\ | more`.
+
 `clot` opens the window. `clot --list FOLDER` prints the biggest folders instead.
 
 ## Where things are
