@@ -1,13 +1,34 @@
+/// Prints the biggest folders under a path. The window comes later.
 namespace clot
 
-pub fn greet() -> str {
-    "hello from clot\n"
+const BATCH: u64 = 1000
+const SHOWN: u64 = 20
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
+    let args = std.os.args()
+    let folder = if args.len() > 0 { args[0].clone() } else { "." }
+    let started = std.sys.Clock.now()
+    try {
+        let s = Scan.start(folder)?
+        while s.step(BATCH) {}
+        let ms = (std.sys.Clock.now() - started) / 1_000_000
+        std.sys.Stdio.write_out(report(s, ms))?
+        0
+    } catch {
+        std.sys.IoError { kind, path } => {
+            std.sys.Stdio.eprintln("clot: cannot scan $path: $kind")
+            2
+        }
+    }
 }
 
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out(greet())?
-}
-
-test "greets" {
-    assert greet() == "hello from clot\n"
+pub fn report(s: Scan, ms: u64) -> str {
+    let root = s.tree.nodes[0]
+    let out = "${show_size(root.size)} in ${root.files} files under ${root.name} ($ms ms)\n"
+    out.push("Totals are file sizes, not space on disk.\n\n")
+    for id in s.tree.biggest_folders(SHOWN) {
+        out.push("${show_size(s.tree.nodes[id.to_u64()].size)}\t${s.tree.path(id)}\n")
+    }
+    out.push("\nSkipped: ${s.unreadable} unreadable, ${s.links} links, ${s.other_drives} other drives\n")
+    out
 }
