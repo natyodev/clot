@@ -31,12 +31,32 @@ pub fn type_color(t: FileType) -> ui.Color {
     })
 }
 
-/// Text that reads on `type_color`.
-pub fn type_ink(t: FileType) -> ui.Color {
-    rgb(match t {
-        .Video | .Other => 0xffffff
-        .Image | .Archive | .Code | .Program => 0x0a0809
-    })
+/// From fresh blood to an old clot.
+priv const CLOT: [u32; 4] = [0xe0303a, 0xae1620, 0x780c16, 0x4a060d]
+/// The shares of a folder where the color starts and stops getting darker.
+priv const FRESH: f64 = 0.0004
+priv const OLD: f64 = 0.12
+
+/// How dark something of this size is, from 0 for fresh to 1 for an old clot. Every tenfold step
+/// in size counts the same, or all but the few biggest would look alike.
+pub fn clotted(size: u64, total: u64) -> f32 {
+    if total == 0 { return 0.0 }
+    let share = std.num.max<f64>(size.to_f64() / total.to_f64(), FRESH)
+    ui.clamp01((std.f64.ln(share / FRESH) / std.f64.ln(OLD / FRESH)).to_f32())
+}
+
+pub fn clot_color(dark: f32) -> ui.Color {
+    let at = ui.clamp01(dark) * 3.0
+    let i = std.num.min<u64>(at.to_u64(), 2)
+    ui.Color.mix_srgb(rgb(CLOT[i]), rgb(CLOT[i + 1]), at - i.to_f32())
+}
+
+/// Fills a rectangle from one color at the top left, through `middle`, to another at the bottom right.
+pub fn push_blend(mut out: Vec<ui.engine.TriInst>, at: ui.Rect, first: ui.Color, middle: ui.Color, last: ui.Color) {
+    let (r, b) = (at.right(), at.bottom())
+    let inner = ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA | ui.engine.TRI_SHARP_AB
+    out.push(ui.engine.tri_inst(at.x, at.y, r, at.y, r, b, first, middle, last, 1.0, ui.engine.NO_CLIP, inner))
+    out.push(ui.engine.tri_inst(at.x, at.y, r, b, at.x, b, first, last, middle, 1.0, ui.engine.NO_CLIP, inner))
 }
 
 /// The entry that stands for a folder's small files, of every type.

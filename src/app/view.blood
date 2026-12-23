@@ -18,6 +18,7 @@ priv const ROOM_FOR_GAUGE: f32 = 960.0
 priv const NAME_W: f32 = 40.0
 priv const NAME_RUNS: [Drip; 2] = [Drip { x: 7.0, half: 1.5, long: 12.0 }, Drip { x: 14.0, half: 1.25, long: 5.0 }]
 priv const WELCOME_W: f32 = 340.0
+priv const LEGEND_W: f32 = 96.0
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     let page = v.style(ui.Style { bg: .Some(rgb(NIGHT)), color: .Some(rgb(INK)) })
@@ -223,16 +224,19 @@ priv fn draw_tabs(s: State, mut v: ui.View<Msg>) {
     }
 }
 
-/// What the colors mean.
+/// What the colors mean: the darker, the bigger.
 priv fn draw_legend(mut v: ui.View<Msg>) {
     let small = words(mut v, 11.0, ui.FACE_REGULAR, INK_MUTED)
-    v.row("legend", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 5.0 }) { mut v =>
-        for i in 0..=FILE_TYPES.len() {
-            let (color, name) = if i < FILE_TYPES.len() { (type_color(FILE_TYPES[i]), FILE_TYPES[i].label()) } else { (small_color(), "Small files") }
-            if i > 0 { v.spacer("gap$i", .Fixed(4.0), .Fixed(1.0)) }
-            v.rect("dot$i", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(ui.Style { bg: .Some(color) }) })
-            v.text_box("type$i", name, .Hug, .Hug, small)
+    v.row("legend", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 7.0 }) { mut v =>
+        v.text_box("fresh", "Small", .Hug, .Hug, small)
+        v.col("ramp", ui.Box { w: .Fixed(LEGEND_W), h: .Fixed(8.0) }) { mut v =>
+            let step = LEGEND_W / 24.0
+            for i in 0..24u64 { fill(mut v, ui.Rect.new(step * i.to_f32(), 0.0, step, 8.0), clot_color(i.to_f32() / 23.0)) }
         }
+        v.text_box("clot", "Clot", .Hug, .Hug, small)
+        v.spacer("gap", .Fixed(6.0), .Fixed(1.0))
+        v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(ui.Style { bg: .Some(small_color()) }) })
+        v.text_box("many", "Many small files", .Hug, .Hug, small)
     }
 }
 
