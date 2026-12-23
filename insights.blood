@@ -1,5 +1,11 @@
-/// What is worth a look in a finished scan: the biggest files.
+/// What is worth a look in a finished scan: the biggest files, and folders that tools can recreate.
 namespace clot
+
+/// A folder that something else can recreate. Only a hint: nothing is selected or deleted.
+pub struct Hint {
+    pub id: u32
+    pub reason: str
+}
 
 /// The `count` biggest files anywhere in the tree, biggest first. Files that share an entry
 /// because they are small are left out.
@@ -30,4 +36,59 @@ pub fn Tree.biggest_files(t: Tree, count: u64) -> Vec<u32> {
     sort_biggest_first(t, mut out)
     out.truncate(count)
     out
+}
+
+/// Folders that tools can recreate, biggest first. A match inside another match is left out,
+/// and so is the scanned folder itself, whose neighbors are unknown.
+pub fn Tree.rebuildable(t: Tree) -> Vec<Hint> {
+    let out: Vec<Hint> = []
+    let todo: Vec<u32> = [ROOT]
+    while todo.try_pop() is .Some(folder) {
+        let at = t.nodes[folder.to_u64()].first_child
+        while at != NONE {
+            if t.nodes[at.to_u64()].kind == .Dir {
+                if why_rebuildable(t, folder, at) is .Some(reason) {
+                    out.push(Hint { id: at, reason })
+                } else {
+                    todo.push(at)
+                }
+            }
+            at = t.nodes[at.to_u64()].next
+        }
+    }
+    out.sort_by { a, b =>
+        let by_size = t.nodes[b.id.to_u64()].size.cmp(t.nodes[a.id.to_u64()].size)
+        if by_size == .Equal { a.id.cmp(b.id) } else { by_size }
+    }
+    out
+}
+
+/// What recreates the folder `id`, which is directly inside `folder`.
+priv fn why_rebuildable(t: Tree, folder: u32, id: u32) -> Option<str> {
+    match std.text.ascii_lower_str(t.nodes[id.to_u64()].name) {
+        "node_modules" => .Some("Reinstall with npm")
+        "__pycache__" => .Some("Python recreates it")
+        "target" if has_child(t, folder, .File, "Cargo.toml") => .Some("Rust rebuilds it")
+        "library" if has_child(t, folder, .Dir, "Assets") && has_child(t, folder, .Dir, "ProjectSettings") => .Some("Unity rebuilds it, slowly")
+        "caches" if is_in_home(t.path(id), ".gradle") => .Some("Downloaded again when needed")
+        "packages" if is_in_home(t.path(id), ".nuget") => .Some("Downloaded again when needed")
+        _ => .None
+    }
+}
+
+priv fn has_child(t: Tree, folder: u32, kind: NodeKind, name: str) -> bool {
+    let at = t.nodes[folder.to_u64()].first_child
+    while at != NONE {
+        let i = at.to_u64()
+        if t.nodes[i].kind == kind && t.nodes[i].name.eq_ignore_ascii_case(name) { return true }
+        at = t.nodes[i].next
+    }
+    false
+}
+
+/// Whether `path` is an item in the folder `tool` of someone's home: `C:\Users\<name>\<tool>\<item>`.
+priv fn is_in_home(path: str, tool: str) -> bool {
+    let parts = std.text.split(path, "\\")
+    parts.len() == 5 && parts[0].len() == 2 && parts[0].ends_with(":")
+        && parts[1].eq_ignore_ascii_case("Users") && parts[3].eq_ignore_ascii_case(tool)
 }
