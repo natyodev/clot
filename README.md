@@ -2,7 +2,7 @@
 
 Clot finds what is blocking your drive. It shows what is filling a disk and lets you safely move it to the Recycle Bin.
 
-It is a native desktop app written in [Blood](https://github.com/anomalyco/blood), for Windows and Mac. It is at an early stage: today it maps what fills your main Windows drive, or any folder you choose. On Windows, a right-click on an item opens a menu that can move it to the Recycle Bin, or start the uninstaller of the app or game it belongs to. Clot always asks first, and never deletes anything itself. It asks for administrator rights as it opens, because only then can it read a whole drive in seconds. Without them it still works, more slowly.
+It is a native desktop app written in [Blood](https://github.com/anomalyco/blood), for Windows and Mac. It is at an early stage: today it maps what fills your main Windows drive, or any folder you choose. On Windows, a right-click on an item opens a menu that can move it to the Recycle Bin, or start the uninstaller of the app or game it belongs to. Pull over the map or the list to pick several at once. Clot always asks first, and deletes nothing for good but what is in the Recycle Bin, when you empty it from Clot. It asks for administrator rights as it opens, because only then can it read a whole drive in seconds. Without them it still works, more slowly.
 
 ## Build and test
 
