@@ -32,18 +32,18 @@ test "a right-click opens the menu of the tile under it, even when the pointer h
         make_drive()?
         let screen = Screen.open(scanned("/drive"))
         let (work, zip) = (find(screen.app.s, "/drive/work"), find(screen.app.s, "/drive/work/deep/data.zip"))
-        screen.input(.Move { x: MAP_X + 100.0, y: MAP_Y + 300.0 })
-        screen.right_click(MAP_X + 100.0, MAP_Y + 300.0)
+        screen.input(.Move { x: MAP_X + 100.0, y: map_y() + 300.0 })
+        screen.right_click(MAP_X + 100.0, map_y() + 300.0)
         assert open_id(screen.app.s) == .Some(zip) && screen.app.s.selected == .Some(zip) && !screen.app.s.aiming
-        assert screen.app.s.item_menu is .Some(menu) && menu.x == MAP_X + 100.0 && menu.y == MAP_Y + 300.0
+        assert screen.app.s.item_menu is .Some(menu) && menu.x == MAP_X + 100.0 && menu.y == map_y() + 300.0
         assert screen.app.s.actions(ItemMenu { id: zip, x: 0.0, y: 0.0 }) == [.PointAt, .CopyPath, .ToBin]
         // A second right-click only closes it, and a click beside it touches nothing below.
-        screen.right_click(MAP_X + 100.0, MAP_Y + 8.0)
+        screen.right_click(MAP_X + 100.0, map_y() + 8.0)
         assert open_id(screen.app.s) == .None && screen.app.s.selected == .Some(zip)
         // An open folder is reached through its header.
-        screen.right_click(MAP_X + 100.0, MAP_Y + 8.0)
+        screen.right_click(MAP_X + 100.0, map_y() + 8.0)
         assert open_id(screen.app.s) == .Some(work)
-        screen.click(MAP_X + 900.0, MAP_Y + 300.0)
+        screen.click(MAP_X + 900.0, map_y() + 300.0)
         assert open_id(screen.app.s) == .None && screen.app.s.selected == .Some(work)
     }
 }
@@ -53,7 +53,7 @@ test "a right-click beside the map opens nothing, and later moves do not either"
         make_drive()?
         let screen = Screen.open(scanned("/drive"))
         screen.right_click(4.0, 4.0)
-        screen.input(.Move { x: MAP_X + 100.0, y: MAP_Y + 300.0 })
+        screen.input(.Move { x: MAP_X + 100.0, y: map_y() + 300.0 })
         assert open_id(screen.app.s) == .None && !screen.app.s.aiming
     }
 }
@@ -63,7 +63,7 @@ test "rows of the list have the menu too" {
         make_drive()?
         let screen = Screen.open(scanned("/drive"))
         screen.input(tab(1))
-        screen.right_click(MAP_X + 100.0, MAP_Y + 46.0)
+        screen.right_click(MAP_X + 100.0, map_y() + 46.0)
         assert open_id(screen.app.s) == .Some(find(screen.app.s, "/drive/work"))
     }
 }

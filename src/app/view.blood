@@ -3,6 +3,8 @@
 namespace clot
 
 priv const TOP: f32 = 44.0
+/// The strip a Mac keeps at the top of a window, for its three buttons and for dragging it.
+priv const MAC_STRIP: f32 = 28.0
 /// The readout, and the taller band that takes its place while a scan runs.
 priv const READOUT: f32 = 36.0
 priv const RUNNING: f32 = 92.0
@@ -21,6 +23,9 @@ priv const LEGEND_W: f32 = 96.0
 /// The line that says what happened to an item, while there is something to say.
 priv const NOTICE: f32 = 32.0
 
+/// What is above everything Clot draws. Windows has its own title bar outside the window.
+priv fn strip() -> f32 { if on_mac() { MAC_STRIP } else { 0.0 } }
+
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     let page = v.style(ui.Style { bg: .Some(rgb(NIGHT)), color: .Some(rgb(INK)) })
     v.stack("root", ui.Box { style: page, ..ui.Box.fill() }) { mut v =>
@@ -36,7 +41,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             v.key(ui.KeyIn.F { n: 10 }, ui.Mods { shift: true }, .MenuKey)
         }
         v.key(click_key(RIGHT_CLICK_END), ui.Mods {}, .Aim(false))
-        v.col("page", ui.Box.fill()) { mut v =>
+        v.col("page", ui.Box { pad: ui.Insets { top: strip() }, ..ui.Box.fill() }) { mut v =>
             draw_top(s, mut v)
             draw_band(s, mut v)
             draw_tabs(s, mut v)
@@ -44,7 +49,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             draw_notice(s, mut v)
             draw_bottom(s, mut v)
         }
-        draw_menu(s, FIELD_X, (TOP + FIELD_H) / 2.0 + 2.0, 360.0, mut v)
+        draw_menu(s, FIELD_X, strip() + (TOP + FIELD_H) / 2.0 + 2.0, 360.0, mut v)
         draw_item_menu(s, mut v)
         draw_confirm(s, mut v)
     }
@@ -213,7 +218,7 @@ priv fn draw_legend(mut v: ui.View<Msg>) {
 }
 
 priv fn draw_view(s: State, mut v: ui.View<Msg>) {
-    let area = ui.Rect.new(0.0, 0.0, v.width() - EDGE * 2.0, v.height() - TOP - s.band() - TABS - BOTTOM - if s.notice == "" { 0.0 } else { NOTICE })
+    let area = ui.Rect.new(0.0, 0.0, v.width() - EDGE * 2.0, v.height() - strip() - TOP - s.band() - TABS - BOTTOM - if s.notice == "" { 0.0 } else { NOTICE })
     if area.w < 40.0 || area.h < 40.0 { return }
     v.row("view", ui.Box { h: .Fixed(area.h), pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
         match s.view {

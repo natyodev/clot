@@ -1,7 +1,7 @@
 namespace clot
 
 priv const MAP_X: f32 = EDGE
-priv const MAP_Y: f32 = TOP + READOUT + TABS
+priv fn map_y() -> f32 { strip() + TOP + READOUT + TABS }
 
 /// The app and the messages its window sent but it has not handled yet.
 struct Held { s: State, inbox: Vec<Msg> }
@@ -142,16 +142,16 @@ test "the map points, selects, zooms in and goes back up" {
         let screen = Screen.open(move s)
 
         // `work` is the biggest, so it fills the left. Its top strip is its own name.
-        screen.input(.Move { x: MAP_X + 100.0, y: MAP_Y + 8.0 })
+        screen.input(.Move { x: MAP_X + 100.0, y: map_y() + 8.0 })
         assert screen.app.s.hover == .Some(work)
-        screen.input(.Move { x: MAP_X + 100.0, y: MAP_Y + 300.0 })
+        screen.input(.Move { x: MAP_X + 100.0, y: map_y() + 300.0 })
         assert screen.app.s.hover == .Some(zip)
-        screen.input(.Move { x: 4.0, y: MAP_Y + 300.0 })
+        screen.input(.Move { x: 4.0, y: map_y() + 300.0 })
         assert screen.app.s.hover == .None
 
-        screen.click(MAP_X + 100.0, MAP_Y + 8.0)
+        screen.click(MAP_X + 100.0, map_y() + 8.0)
         assert screen.app.s.selected == .Some(work) && screen.app.s.folder == ROOT
-        screen.click(MAP_X + 100.0, MAP_Y + 8.0)
+        screen.click(MAP_X + 100.0, map_y() + 8.0)
         assert screen.app.s.folder == work
 
         screen.input(.Key { key: .Backspace })
@@ -238,7 +238,7 @@ test "a click on a row selects it and a double click shows it on the map" {
         let work = find(s, "/drive/work")
         let screen = Screen.open(move s)
         screen.input(tab(1))
-        let y = MAP_Y + 46.0
+        let y = map_y() + 46.0
         screen.click(MAP_X + 100.0, y)
         assert screen.app.s.selected == .Some(work) && screen.app.s.view == .Biggest
         screen.click(MAP_X + 100.0, y)
@@ -325,13 +325,13 @@ test "arrow keys and Enter choose from the menu, and Escape only closes it" {
         while s.scanning { tell(mut s, .Step(s.run)) }
         tell(mut s, .Select(1))
         let screen = Screen.open(move s)
-        screen.click(FIELD_X + 20.0, TOP / 2.0)
+        screen.click(FIELD_X + 20.0, strip() + TOP / 2.0)
         assert screen.app.s.menu == .Some(0)
         screen.input(.Key { key: .Up })
         assert screen.app.s.menu == .Some(2)
         screen.input(.Key { key: .Escape })
         assert screen.app.s.menu == .None && screen.app.s.selected == .Some(1)
-        screen.click(FIELD_X + 20.0, TOP / 2.0)
+        screen.click(FIELD_X + 20.0, strip() + TOP / 2.0)
         screen.input(.Key { key: .Down })
         screen.input(.Key { key: .Enter })
         assert screen.app.s.menu == .None && screen.app.s.scan.tree.nodes[0].name == "/drive/work"
@@ -345,11 +345,11 @@ test "a click beside the open menu closes it and touches nothing under it" {
         let screen = Screen.open(move s)
         tell(mut screen.app.s, .Menu)
         screen.show()
-        screen.input(.Move { x: 700.0, y: MAP_Y + 200.0 })
+        screen.input(.Move { x: 700.0, y: map_y() + 200.0 })
         assert screen.app.s.hover == .None
-        screen.click(700.0, MAP_Y + 200.0)
+        screen.click(700.0, map_y() + 200.0)
         assert screen.app.s.menu == .None && screen.app.s.selected == .None
-        screen.click(700.0, MAP_Y + 200.0)
+        screen.click(700.0, map_y() + 200.0)
         assert screen.app.s.selected is .Some(_)
     }
 }
