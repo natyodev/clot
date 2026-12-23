@@ -6,10 +6,17 @@ priv const GENERIC_READ: u32 = 0x8000_0000
 /// Reads straight from the drive. Going through the memory Windows keeps for files is slower the
 /// first time, and would push out what other programs keep there.
 priv const NO_BUFFERING: u32 = 0x2000_0000
+/// Lets many threads read through one open drive at the same time.
+priv const OVERLAPPED: u32 = 0x4000_0000
+priv const STILL_READING: u32 = 997
 
 priv shareable extern service WinDrive {
     @target(os = "windows")
     priv fn read_file(handle: WinPtr, @ptr mut buf: [u8], size: u32, @ptr mut got: [u32], @ptr mut place: [u64]) -> i32 = "ReadFile";
+    @target(os = "windows")
+    priv fn wait_for_read(handle: WinPtr, @ptr mut place: [u64], @ptr mut got: [u32], wait: i32) -> i32 = "GetOverlappedResult";
+    @target(os = "windows")
+    priv fn new_event(security: Option<WinPtr>, by_hand: i32, on: i32, name: Option<WinPtr>) -> u64 = "CreateEventW";
 }
 
 pub layer WinVolume: Volume needs { WinSys, WinDrive } {
@@ -18,7 +25,7 @@ pub layer WinVolume: Volume needs { WinSys, WinDrive } {
             let name: Vec<u16> = []
             for b in std.bytes.of_str("\\\\.\\${root[0..2]}") { name.push(b.to_u16()) }
             name.push(0)
-            let h = WinSys.create_file(name.view_of(), GENERIC_READ, SHARE_ALL, .None, OPEN_EXISTING, NO_BUFFERING, 0)
+            let h = WinSys.create_file(name.view_of(), GENERIC_READ, SHARE_ALL, .None, OPEN_EXISTING, NO_BUFFERING | OVERLAPPED, 0)
             if h == NO_HANDLE { .None } else { .Some(h) }
         } else {
             .None
@@ -26,10 +33,18 @@ pub layer WinVolume: Volume needs { WinSys, WinDrive } {
     }
     fn read(handle: u64, at: u64, mut buf: [u8]) -> bool {
         if std.os.target() is .Windows {
-            let got: [u32; 1] = [0]
-            // An OVERLAPPED: only its third field, the place to read from, is used.
-            let place: [u64; 4] = [0, 0, at, 0]
-            WinDrive.read_file(WinPtr { addr: handle }, mut buf, buf.len.to_u32(), mut got, mut place) != 0 && got[0].to_u64() == buf.len
+            let event = WinDrive.new_event(.None, 1, 0, .None)
+            if event == 0 { return false }
+            defer { let _ = WinSys.close(event) }
+            // An OVERLAPPED: the place to read from, and what Windows signals at the end. Both are
+            // on the heap so they stay put while Windows writes to them.
+            let place: Vec<u64> = [0, 0, at, event]
+            let got: Vec<u32> = [0]
+            let h = WinPtr { addr: handle }
+            if WinDrive.read_file(h, mut buf, buf.len.to_u32(), mut got.slice_mut(0, 1), mut place.slice_mut(0, 4)) == 0 && WinSys.last_error() != STILL_READING {
+                return false
+            }
+            WinDrive.wait_for_read(h, mut place.slice_mut(0, 4), mut got.slice_mut(0, 1), 1) != 0 && got[0].to_u64() == buf.len
         } else {
             false
         }

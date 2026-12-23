@@ -249,20 +249,19 @@ priv fn count_one(path: str) needs { std.sys.Fs } {
     try { std.sys.Fs.write(path, [0u8 for _ in 0..n + 1])? } catch { std.sys.IoError { .. } => {} }
 }
 
-test "the drive is opened only as a scan starts, and every one is closed again" {
+test "a scan opens the drive once and closes it again" {
     provide { std.sys.MemFs, PlainFolders, CountedVolume, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
         std.sys.Fs.write("/0", make_volume(SHAPES[0]))?
         let .Some(f) = FastScan.start("C:\\") else { assert false; return }
-        let opened = counted("/opened")
-        assert opened == std.tasks.Tasks.width()
         while f.step(0) == .More { assert counted("/closed") == 0 }
-        assert counted("/opened") == opened
         assert f.finish() is .Some(_)
-        assert counted("/closed") == opened
+        assert counted("/opened") == 1
+        assert counted("/closed") == 1
 
         let .Some(given_up) = FastScan.start("C:\\") else { assert false; return }
         given_up.close()
-        assert counted("/closed") == counted("/opened")
+        assert counted("/opened") == 2
+        assert counted("/closed") == 2
     }
 }
 

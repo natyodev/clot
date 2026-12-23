@@ -64,9 +64,9 @@ priv struct Stretch { record: u64, disk: u64, bytes: u64 }
 /// A scan of a whole drive that is under way. `close` it when it is given up before the end.
 pub struct FastScan {
     priv root: str
-    /// The open drive, once for each thread. They stay open for the whole scan, because Windows
-    /// holds up every program that uses the drive while it opens one.
-    priv handles: Vec<u64>
+    /// The open drive, shared by all threads and opened only once, because Windows holds up every
+    /// program that uses the drive whenever one is opened and first read.
+    priv handle: u64
     priv layout: Layout
     priv records: u64
     priv stretches: Vec<Stretch>
@@ -82,17 +82,15 @@ pub enum FastStep { More, Done, Failed }
 
 /// Finds the file table of the drive whose top folder is `root`. `.None` when it cannot be read
 /// this way, so the caller can scan folder by folder instead.
-pub fn FastScan.start(root: str) -> Option<FastScan> needs { Volume, std.tasks.Tasks } {
+pub fn FastScan.start(root: str) -> Option<FastScan> needs { Volume } {
     if !is_drive_root(root) { return .None }
-    let handles: Vec<u64> = []
-    while handles.len() < std.tasks.Tasks.width() { handles.push(Volume.open(root) ?? { break }) }
-    if handles.len() == 0 { return .None }
-    let plan = plan_scan(handles[0])
+    let handle = Volume.open(root) ?? { return .None }
+    let plan = plan_scan(handle)
     let .Some((l, records, stretches)) = plan else {
-        close_all(handles)
+        Volume.close(handle)
         return .None
     }
-    .Some(FastScan { root: root.clone(), handles, layout: l, records, stretches })
+    .Some(FastScan { root: root.clone(), handle, layout: l, records, stretches })
 }
 
 priv fn plan_scan(handle: u64) -> Option<(Layout, u64, Vec<Stretch>)> needs { Volume } {
@@ -102,20 +100,15 @@ priv fn plan_scan(handle: u64) -> Option<(Layout, u64, Vec<Stretch>)> needs { Vo
     .Some((l, t.bytes / l.record, stretches))
 }
 
-priv fn close_all(handles: Vec<u64>) needs { Volume } { for h in handles { Volume.close(h) } }
-
-pub fn FastScan.close(mut f: FastScan) needs { Volume } {
-    close_all(f.handles)
-    f.handles = []
-}
+pub fn FastScan.close(move f: FastScan) needs { Volume } { Volume.close(f.handle) }
 
 /// Reads on every thread for about `ns`, and at least one stretch.
 pub fn FastScan.step(mut f: FastScan, ns: u64) -> FastStep needs { Volume, std.sys.Clock, std.tasks.Tasks } {
     let until = std.sys.Clock.now() + ns
     let next = std.sync.Atomic.new<u64>(f.next)
     let failed = std.sync.Atomic.new<bool>(false)
-    let (handles, l, all) = (f.handles.view_of(), f.layout, f.stretches.view_of())
-    let found = std.tasks.run_workers(f.handles.len(), |w| read_stretches(handles[w], l, all, next, failed, until))
+    let (handle, l, all) = (f.handle, f.layout, f.stretches.view_of())
+    let found = std.tasks.run_workers(std.tasks.Tasks.width(), |_w| read_stretches(handle, l, all, next, failed, until))
     if failed.load(.Acquire) { return .Failed }
     while found.len() > 0 {
         let b = found.pop() ?? { break }
@@ -135,8 +128,8 @@ pub fn FastScan.progress(f: FastScan) -> f32 {
 
 /// Puts the folder tree together, once every step is done.
 pub fn FastScan.finish(move f: FastScan) -> Option<Scan> needs { Volume, Folders } {
-    let FastScan { root, handles, batches, records, .. } = f
-    close_all(handles)
+    let FastScan { root, handle, batches, records, .. } = f
+    Volume.close(handle)
     build(root, batches, records)
 }
 
