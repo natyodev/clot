@@ -1,0 +1,90 @@
+/// The Recycle Bin of Windows, through the call File Explorer used for it. Windows shows its own
+/// progress, questions and errors. Nothing here can delete a file by itself.
+namespace clot
+
+priv const DELETE: u64 = 3
+/// Use the Recycle Bin.
+priv const ALLOW_UNDO: u64 = 0x40
+/// Ask before anything that does not fit in the bin is deleted for good.
+priv const WARN_BEFORE_DELETING: u64 = 0x4000
+/// Windows takes no longer path than this here, its closing zero included.
+priv const LONGEST_PATH: u64 = 260
+/// The front of every path Windows works out, before the drive.
+priv const FINAL_FRONT: str = "\\\\?\\"
+
+priv shareable extern service WinShell {
+    /// Answers the address of `into`, which is how Blood gets to know where it is.
+    @target(os = "windows")
+    priv fn copy_text(@ptr mut into: [u16], @ptr text: [u16]) -> WinPtr = "lstrcpyW";
+    @target(os = "windows")
+    priv fn file_operation(@ptr mut op: [u64]) -> i32 = "SHFileOperationW";
+    @target(os = "windows")
+    priv fn query_bin(@ptr root: [u16], @ptr mut info: [u64]) -> i32 = "SHQueryRecycleBinW";
+    @target(os = "windows")
+    priv fn active_window() -> u64 = "GetActiveWindow";
+    @target(os = "windows")
+    priv fn final_path(handle: u64, @ptr mut into: [u16], size: u32, kind: u32) -> u32 = "GetFinalPathNameByHandleW";
+}
+
+pub layer WinTrash: Trash needs { WinSys, WinShell, std.sys.Env } {
+    fn why_unable(path: str) -> Option<str> {
+        if std.os.target() is .Windows {
+            if path.len() < 3 { return .Some("Its path is not complete.") }
+            if std.sys.utf8_to_utf16_nul(path).len() > LONGEST_PATH { return .Some("Its path is too long for the bin.") }
+            if WinSys.drive_kind(std.sys.utf8_to_utf16_nul(path[0..3]).view_of()) != DRIVE_FIXED { return .Some("This drive has no Recycle Bin.") }
+        }
+        .None
+    }
+
+    fn real_path(path: str) -> str fails { NotMoved } {
+        if std.os.target() is .Windows {
+            let h = WinSys.create_file(std.sys.to_win32_wide_path(path).view_of(), 0, SHARE_ALL, .None, OPEN_EXISTING, BACKUP_SEMANTICS, 0)
+            if h == NO_HANDLE { fail NotMoved { why: "It is not there any more, or cannot be read." } }
+            defer { let _ = WinSys.close(h) }
+            let buf: Vec<u16> = [0u16 for _ in 0..1024]
+            let len = WinShell.final_path(h, mut buf.slice_mut(0, 1024), 1024, 0).to_u64()
+            if len > 0 && len < 1024 {
+                let found = try { std.sys.utf16_slice_to_utf8(buf.view_of()[0..len])? } catch { std.sys.Utf16Invalid { .. } => "" }
+                if found.starts_with(FINAL_FRONT) { return found[FINAL_FRONT.len()..].clone() }
+            }
+        }
+        fail NotMoved { why: "Windows does not say where it is." }
+    }
+
+    fn keep() -> Keep {
+        let names = ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData", "PUBLIC", "USERPROFILE", "APPDATA", "LOCALAPPDATA"]
+        Keep { windows: std.sys.Env.var("SystemRoot") ?? "", folders: [std.sys.Env.var(name) ?? "" for name in names] }
+    }
+
+    fn move_in(path: str) -> Fate fails { NotMoved } {
+        if std.os.target() is .Windows {
+            let text = std.sys.utf8_to_utf16_nul(path)
+            // Windows reads a list of paths here that ends in a second zero.
+            let from: Vec<u16> = [0u16 for _ in 0..text.len() + 1]
+            let at = WinShell.copy_text(mut from.slice_mut(0, text.len()), text.view_of())
+            let before = bin_count(path)
+            // A SHFILEOPSTRUCTW: window, what to do, from, to, options, names, title. Windows
+            // writes whether anything was canceled into the upper half of the options.
+            let op: Vec<u64> = [WinShell.active_window(), DELETE, at.addr, 0, ALLOW_UNDO | WARN_BEFORE_DELETING, 0, 0]
+            let code = WinShell.file_operation(mut op.slice_mut(0, 7))
+            if code != 0 { fail NotMoved { why: "Windows could not move it (error $code)." } }
+            if op[4] >> 32 != 0 { fail NotMoved { why: "It was canceled. If part of it moved, a new scan shows what is left." } }
+            // Reading the list after the call also keeps it in memory until then.
+            if from[from.len() - 1] != 0 { fail NotMoved { why: "The path was changed on the way." } }
+            if before is .Some(old) && bin_count(path) is .Some(new) && new <= old { return .NotInBin }
+            .InBin
+        } else {
+            fail NotMoved { why: "Not Windows." }
+        }
+    }
+}
+
+/// How many items are in the Recycle Bin of the drive `path` is on.
+priv fn bin_count(path: str) -> Option<u64> needs { WinShell } {
+    if std.os.target() is .Windows {
+        // A SHQUERYRBINFO: its own size, the bytes in the bin and the items in it.
+        let info: Vec<u64> = [24, 0, 0]
+        if WinShell.query_bin(std.sys.utf8_to_utf16_nul(path[0..3]).view_of(), mut info.slice_mut(0, 3)) == 0 { return .Some(info[2]) }
+    }
+    .None
+}

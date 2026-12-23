@@ -12,7 +12,7 @@ pub enum Fate {
     NotInBin
 }
 
-pub shareable service Trash {
+pub service Trash {
     /// Why this system can move nothing at `path` to a bin, or `.None` when it can.
     fn why_unable(path: str) -> Option<str>
     /// Where `path` leads, with links followed and short names written out.
