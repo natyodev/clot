@@ -410,6 +410,9 @@ priv fn read_more(mut s: State, mut cmds: ui.Cmds<Msg>) needs { Folders, Volume,
         s.laid_out = now
         s.rev += 1
     }
+    if !s.scanning && on_mac() && s.scan.unreadable > 0 {
+        s.notice = "macOS kept ${show_count(s.scan.unreadable)} folders closed. You can allow Clot in System Settings, Privacy & Security, Full Disk Access."
+    }
     if s.scanning { cmds.after(std.time.millis(if s.beside { BEAT_MS } else { 0 }), .Step(s.run)) }
 }
 
