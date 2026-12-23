@@ -24,11 +24,11 @@ priv const NOTICE: f32 = 32.0
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     let page = v.style(ui.Style { bg: .Some(rgb(NIGHT)), color: .Some(rgb(INK)) })
     v.stack("root", ui.Box { style: page, ..ui.Box.fill() }) { mut v =>
-        if s.asked is .None {
+        if s.asked is .None && s.leaving is .None {
             v.key(ui.KeyIn.Char { ch: 'o' }, ui.Mods { cmd: true }, .Pick)
             v.key(ui.KeyIn.F { n: 5 }, ui.Mods {}, .Rescan)
         }
-        if s.menu is .None && s.item_menu is .None && s.asked is .None {
+        if s.menu is .None && s.item_menu is .None && s.asked is .None && s.leaving is .None {
             v.key(ui.KeyIn.Backspace, ui.Mods {}, .Up)
             v.key(ui.KeyIn.Escape, ui.Mods {}, .Clear)
             v.key(ui.KeyIn.Hotkey { id: RIGHT_CLICK }, ui.Mods {}, .Aim(true))

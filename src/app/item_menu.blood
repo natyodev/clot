@@ -9,7 +9,7 @@ priv const LINE_H: f32 = 9.0
 priv const WHY_H: f32 = 20.0
 
 @derive(Copy, Eq)
-pub enum Action { ZoomIn, ScanOnly, OpenFolder, PointAt, CopyPath, ToBin }
+pub enum Action { ZoomIn, ScanOnly, OpenFolder, PointAt, CopyPath, Uninstall, AppsList, ToBin }
 
 /// The open menu: whose it is, where, and which row is chosen.
 pub struct ItemMenu {
@@ -19,30 +19,45 @@ pub struct ItemMenu {
     pub row: u32 = 0
     /// Why the item cannot go to the Recycle Bin, or nothing when it can.
     pub why: str = ""
+    /// What can uninstall the app the item is, or is in.
+    pub offer: Offer = .Nothing
 }
 
 /// What the menu of an item offers. Moving to the Recycle Bin is always last.
-pub fn State.actions(s: State, id: u32) -> Vec<Action> {
-    match s.scan.tree.nodes[id.to_u64()].kind {
-        .Dir => if id == ROOT { [.ZoomIn, .ScanOnly, .OpenFolder, .CopyPath] } else { [.ZoomIn, .ScanOnly, .OpenFolder, .CopyPath, .ToBin] }
-        .File => [.PointAt, .CopyPath, .ToBin]
+pub fn State.actions(s: State, menu: ItemMenu) -> Vec<Action> {
+    let kind = s.scan.tree.nodes[menu.id.to_u64()].kind
+    let out: Vec<Action> = match kind {
+        .Dir => [.ZoomIn, .ScanOnly, .OpenFolder, .CopyPath]
+        .File => [.PointAt, .CopyPath]
         .SmallFiles => [.OpenFolder, .CopyPath]
     }
+    match menu.offer {
+        .App(_) => out.push(.Uninstall)
+        .List => out.push(.AppsList)
+        .Nothing => {}
+    }
+    if menu.id != ROOT && kind != .SmallFiles { out.push(.ToBin) }
+    out
 }
+
+/// Whether an action changes anything. Those come last, below a line.
+priv fn Action.is_big(action: Action) -> bool { action is .Uninstall | .AppsList | .ToBin }
 
 /// How many rows can be chosen: all but a dimmed last one.
 pub fn State.choices(s: State, menu: ItemMenu) -> u32 {
-    let all = s.actions(menu.id).len().to_u32()
+    let all = s.actions(menu).len().to_u32()
     if menu.why == "" { all } else { all - 1 }
 }
 
-priv fn action_label(action: Action, kind: NodeKind) -> str {
+priv fn action_label(action: Action, kind: NodeKind, offer: Offer) -> str {
     match action {
         .ZoomIn => "Zoom in"
         .ScanOnly => "Scan only this folder"
         .OpenFolder => if kind == .SmallFiles { "Open their folder" } else { "Open in File Explorer" }
         .PointAt => "Show in File Explorer"
         .CopyPath => if kind == .SmallFiles { "Copy the folder's path" } else { "Copy path" }
+        .Uninstall => if offer is .App(app) { "Uninstall ${ui.tokens.fit(app.name, 20, .Middle)}..." } else { "Uninstall..." }
+        .AppsList => "Uninstall in Windows Apps..."
         .ToBin => "Move to Recycle Bin..."
     }
 }
@@ -50,10 +65,10 @@ priv fn action_label(action: Action, kind: NodeKind) -> str {
 pub fn draw_item_menu(s: State, mut v: ui.View<Msg>) {
     let .Some(menu) = s.item_menu else { return }
     let node = s.scan.tree.nodes[menu.id.to_u64()]
-    let actions = s.actions(menu.id)
+    let actions = s.actions(menu)
     let choices = s.choices(menu)
-    let has_bin = actions[actions.len() - 1] == .ToBin
-    let h = PAD * 2.0 + NAME_H + ACTION_H * actions.len().to_f32() + LINE_H * (if has_bin { 2.0 } else { 1.0 }) + if menu.why == "" { 0.0 } else { WHY_H }
+    let has_big = actions[actions.len() - 1].is_big()
+    let h = PAD * 2.0 + NAME_H + ACTION_H * actions.len().to_f32() + LINE_H * (if has_big { 2.0 } else { 1.0 }) + if menu.why == "" { 0.0 } else { WHY_H }
     v.stack("item_menu", ui.Box { style: v.style(ui.Style { overlay: true, blocks_input: true }), ..ui.Box.fill() }) { mut v =>
         v.key(ui.KeyIn.Escape, ui.Mods {}, .CloseItem)
         v.key(ui.KeyIn.Hotkey { id: RIGHT_CLICK }, ui.Mods {}, .CloseItem)
@@ -74,14 +89,12 @@ pub fn draw_item_menu(s: State, mut v: ui.View<Msg>) {
                 }
                 line_between(mut v, "top")
                 for i in 0..actions.len() {
-                    if actions[i] == .ToBin {
-                        line_between(mut v, "last")
-                        if menu.why != "" {
-                            draw_dimmed(mut v, action_label(.ToBin, node.kind), menu.why)
-                            continue
-                        }
+                    if actions[i].is_big() && !actions[i - 1].is_big() { line_between(mut v, "last") }
+                    if actions[i] == .ToBin && menu.why != "" {
+                        draw_dimmed(mut v, action_label(.ToBin, node.kind, menu.offer), menu.why)
+                        continue
                     }
-                    draw_menu_row(mut v, "action$i", i.to_u32() == menu.row, action_label(actions[i], node.kind), "", .Do(actions[i]))
+                    draw_menu_row(mut v, "action$i", i.to_u32() == menu.row, action_label(actions[i], node.kind, menu.offer), "", .Do(actions[i]))
                 }
             }
         }

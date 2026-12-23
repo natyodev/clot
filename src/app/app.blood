@@ -53,6 +53,9 @@ pub enum Msg {
     HideNotice
     /// Moves the item in question to the Recycle Bin. Only the button in the question sends this.
     MoveNow
+    /// Starts the uninstaller in question. Only the button in the question sends this.
+    UninstallNow
+    /// Answers either question with no.
     CancelMove
 }
 
@@ -81,6 +84,8 @@ pub struct State {
     pub notice: str = ""
     /// The item that may go to the Recycle Bin, while the question is on screen.
     pub asked: Option<Asked> = .None
+    /// The app that may be uninstalled, while that question is on screen.
+    pub leaving: Option<Leaving> = .None
     /// Whether anything went to the bin since the scan, so the bytes per type are a little old.
     pub moved: bool = false
     /// Text for the clipboard, which only the window itself can reach.
@@ -128,7 +133,7 @@ pub fn State.targets(s: State) -> Vec<str> {
     out
 }
 
-pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Folders, Volume, FileManager, Trash, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ui.desktop.Host } {
+pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Folders, Volume, FileManager, Uninstaller, Trash, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ui.desktop.Host } {
     match msg {
         .Home => {
             let path = s.home.clone()
@@ -181,12 +186,19 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Folde
         .Aim(on) => s.aiming = on
         .OpenItem(id, x, y) => open_item_menu(mut s, id, x, y)
         .MenuKey => if s.selected is .Some(id) { open_item_menu(mut s, id, KEY_MENU_X, KEY_MENU_Y) }
-        .ItemRow(row) => if s.item_menu is .Some(menu) { s.item_menu = .Some(ItemMenu { id: menu.id, x: menu.x, y: menu.y, row, why: menu.why.clone() }) }
+        .ItemRow(row) => if s.item_menu.take() is .Some(menu) {
+            menu.row = row
+            s.item_menu = .Some(move menu)
+        }
         .CloseItem => s.item_menu = .None
-        .Do(action) => if s.item_menu.take() is .Some(menu) { do_action(mut s, menu.id, action, mut cmds) }
+        .Do(action) => if s.item_menu.take() is .Some(menu) { do_action(mut s, move menu, action, mut cmds) }
         .HideNotice => s.notice = ""
         .MoveNow => if s.asked.take() is .Some(asked) { move_asked(mut s, move asked) }
-        .CancelMove => s.asked = .None
+        .UninstallNow => if s.leaving.take() is .Some(leaving) { uninstall(mut s, move leaving) }
+        .CancelMove => {
+            s.asked = .None
+            s.leaving = .None
+        }
     }
     if s.scanning && s.beating != s.run {
         s.beating = s.run
@@ -212,11 +224,12 @@ priv fn scan_folder(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) needs { Fol
     for old in before { if old != root && s.recent.len() < RECENT { s.recent.push(old.clone()) } }
 }
 
-priv fn open_item_menu(mut s: State, id: u32, x: f32, y: f32) needs { Trash, std.sys.Fs } {
+priv fn open_item_menu(mut s: State, id: u32, x: f32, y: f32) needs { Uninstaller, Trash, std.sys.Fs } {
     s.aiming = false
     s.menu = .None
     s.selected = .Some(id)
-    s.item_menu = .Some(ItemMenu { id, x, y, why: s.why_item_stays(id) ?? "" })
+    let offer: Offer = if s.scanning || s.scan.tree.chain(id)[0] != ROOT { .Nothing } else { find_uninstaller(s.scan.tree, id) }
+    s.item_menu = .Some(ItemMenu { id, x, y, why: s.why_item_stays(id) ?? "", offer: move offer })
 }
 
 /// Why this item cannot go to the Recycle Bin right now, or `.None` when it can.
@@ -227,7 +240,8 @@ priv fn State.why_item_stays(s: State, id: u32) -> Option<str> needs { Trash, st
     why_not_bin(t.path(id), t.nodes[id.to_u64()].kind == .Dir, t.nodes[0].name)
 }
 
-priv fn do_action(mut s: State, id: u32, action: Action, mut cmds: ui.Cmds<Msg>) needs { Folders, Volume, FileManager, Trash, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+priv fn do_action(mut s: State, move menu: ItemMenu, action: Action, mut cmds: ui.Cmds<Msg>) needs { Folders, Volume, FileManager, Uninstaller, Trash, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let id = menu.id
     // Small files have no path of their own, so their folder stands in.
     let small = s.scan.tree.nodes[id.to_u64()].kind == .SmallFiles
     let path = s.scan.tree.path(if small { s.scan.tree.parent(id) ?? ROOT } else { id })
@@ -237,6 +251,14 @@ priv fn do_action(mut s: State, id: u32, action: Action, mut cmds: ui.Cmds<Msg>)
         .OpenFolder => try { FileManager.open_folder(path)? } catch { NotShown { why } => s.notice = "Could not open $path. $why" }
         .PointAt => try { FileManager.point_at(path)? } catch { NotShown { why } => s.notice = "Could not show $path. $why" }
         .CopyPath => s.to_copy = .Some(path)
+        .Uninstall => if menu.offer is .App(app) && !s.scanning {
+            // The question is about the whole app, whichever part of it the menu was for.
+            let at = s.scan.tree.find_folder(app.folder) ?? id
+            let node = s.scan.tree.nodes[at.to_u64()]
+            let what = Asked { id: at, name: app.name.clone(), path: s.scan.tree.path(at), folder: true, size: node.size, files: node.files, since: std.sys.Clock.now() }
+            s.leaving = .Some(Leaving { app: Installed { name: app.name.clone(), id: app.id.clone() }, what: move what })
+        }
+        .AppsList => try { Uninstaller.show_list()? } catch { NotStarted { why } => s.notice = "The list of apps did not open. $why" }
         .ToBin => if s.why_item_stays(id) is .None {
             let node = s.scan.tree.nodes[id.to_u64()]
             s.asked = .Some(Asked { id, name: node.name.clone(), path, folder: node.kind == .Dir, size: node.size, files: node.files, since: std.sys.Clock.now() })
@@ -267,6 +289,19 @@ priv fn move_asked(mut s: State, move asked: Asked) needs { Trash, std.sys.Fs, s
         .InBin => "Moved $name to the Recycle Bin. Empty the bin to free ${show_size(asked.size)}."
         .NotInBin => "$name is gone, but it did not arrive in the Recycle Bin. Windows may have deleted it for good."
     }
+}
+
+/// Starts the uninstaller the person said yes to. What it does then is between the two of them.
+priv fn uninstall(mut s: State, move leaving: Leaving) needs { Uninstaller, std.sys.Clock } {
+    if std.sys.Clock.now() - leaving.what.since < READ_NS {
+        s.leaving = .Some(move leaving)
+        return
+    }
+    let name = ui.tokens.fit(leaving.app.name, 50, .Middle)
+    s.notice = try {
+        Uninstaller.start(leaving.app.id)?
+        if leaving.is_steam() { "Steam now asks about $name. Scan again once it is gone." } else { "The uninstaller of $name is starting. Scan again once it is done." }
+    } catch { NotStarted { why } => "$name was not uninstalled. $why" }
 }
 
 /// Takes an item that is gone out of everything on screen.

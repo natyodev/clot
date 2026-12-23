@@ -1,0 +1,220 @@
+/// Reads which apps Windows can uninstall, and starts their uninstallers. Clot often runs as an
+/// administrator, while any program can register a command here. So the command never gets those
+/// rights: a copy of Clot with the rights of the desktop starts it, and Windows asks if it needs more.
+namespace clot
+
+/// What the copy of Clot is started with.
+pub const UNINSTALL_HERE: str = "--uninstall"
+
+priv const APPS: str = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall"
+priv const APPS_32: str = "SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall"
+priv const EVERYONE: u64 = 0xFFFF_FFFF_8000_0002
+priv const THIS_PERSON: u64 = 0xFFFF_FFFF_8000_0001
+/// Only to read, and always the 64-bit view.
+priv const READ_KEY: u32 = 0x2_0119
+/// Text, with names like `%ProgramFiles%` filled in.
+priv const TEXT: u32 = 0x2
+priv const NUMBER: u32 = 0x10
+priv const LONGEST_NAME: u64 = 256
+priv const LONGEST_TEXT: u64 = 2048
+
+priv const QUERY_PROCESS: u32 = 0x1000
+priv const COPY_TOKEN: u32 = 0x2
+/// What `CreateProcessWithTokenW` needs of a token.
+priv const USE_TOKEN: u32 = 0x18B
+priv const IMPERSONATE: i32 = 2
+priv const PRIMARY: i32 = 1
+priv const ANY_PROGRAM: u32 = 0xFFFF_FFFF
+
+priv shareable extern service WinRegistry {
+    @target(os = "windows")
+    priv fn open_key(root: u64, @ptr path: [u16], options: u32, access: u32, @ptr mut key: [u64]) -> i32 = "RegOpenKeyExW";
+    @target(os = "windows")
+    priv fn name_at(key: u64, at: u32, @ptr mut name: [u16], @ptr mut len: [u32], reserved: Option<WinPtr>, class: Option<WinPtr>, class_len: Option<WinPtr>, time: Option<WinPtr>) -> i32 = "RegEnumKeyExW";
+    @target(os = "windows")
+    priv fn value(key: u64, @ptr path: [u16], @ptr name: [u16], kinds: u32, kind: Option<WinPtr>, @ptr mut data: [u16], @ptr mut size: [u32]) -> i32 = "RegGetValueW";
+    @target(os = "windows")
+    priv fn close_key(key: u64) -> i32 = "RegCloseKey";
+}
+
+priv shareable extern service WinRights {
+    @target(os = "windows")
+    priv fn is_admin() -> i32 = "IsUserAnAdmin";
+    @target(os = "windows")
+    priv fn desktop() -> u64 = "GetShellWindow";
+    @target(os = "windows")
+    priv fn program_of(window: u64, @ptr mut id: [u32]) -> u32 = "GetWindowThreadProcessId";
+    @target(os = "windows")
+    priv fn open_program(access: u32, inherit: i32, id: u32) -> u64 = "OpenProcess";
+    @target(os = "windows")
+    priv fn open_token(program: u64, access: u32, @ptr mut token: [u64]) -> i32 = "OpenProcessToken";
+    @target(os = "windows")
+    priv fn copy_token(token: u64, access: u32, security: Option<WinPtr>, level: i32, kind: i32, @ptr mut copy: [u64]) -> i32 = "DuplicateTokenEx";
+    @target(os = "windows")
+    priv fn start_with(token: u64, logon: u32, @ptr program: [u16], @ptr mut line: [u16], flags: u32, vars: Option<WinPtr>, folder: Option<WinPtr>, @ptr mut setup: [u64], @ptr mut made: [u64]) -> i32 = "CreateProcessWithTokenW";
+    @target(os = "windows")
+    priv fn let_come_forward(id: u32) -> i32 = "AllowSetForegroundWindow";
+    @target(os = "windows")
+    priv fn own_path(program: u64, @ptr mut into: [u16], size: u32) -> u32 = "GetModuleFileNameW";
+}
+
+/// Where apps register: the front of their `id`, whose they are, and where that is.
+priv fn places() -> [(str, u64, str); 3] { [("all:", EVERYONE, APPS), ("all32:", EVERYONE, APPS_32), ("own:", THIS_PERSON, APPS)] }
+
+pub layer WinUninstaller: Uninstaller needs { WinRegistry, WinRights, WinSys, WinRun, std.sys.Fs } {
+    fn works() -> bool { true }
+
+    fn installed() -> Vec<Installed> {
+        let out: Vec<Installed> = []
+        if std.os.target() is .Windows {
+            for (front, root, path) in places() {
+                let key = open_apps(root, path)
+                if key == 0 { continue }
+                defer { let _ = WinRegistry.close_key(key) }
+                let at: u32 = 0
+                while name_of_app(key, at) is .Some(app) {
+                    at += 1
+                    let name = std.text.trim(read_value(key, app, "DisplayName"))
+                    let uninstall = read_value(key, app, "UninstallString")
+                    // Windows leaves these out of its own list too: parts, updates, and what has to stay.
+                    if name == "" || is_set(key, app, "SystemComponent") || is_set(key, app, "NoRemove") || read_value(key, app, "ParentKeyName") != "" { continue }
+                    if read_command(uninstall) is .None { continue }
+                    let folder = installed_folder(read_value(key, app, "InstallLocation"), uninstall, read_value(key, app, "DisplayIcon"))
+                    if folder != "" { out.push(Installed { name, id: "$front$app", folder }) }
+                }
+            }
+        }
+        out
+    }
+
+    fn start(id: str) fails { NotStarted } {
+        if std.os.target() is .Windows {
+            // Looked at here as well, because the copy of Clot has no window to say what is wrong.
+            let command = command_of(id)?
+            if WinRights.is_admin() == 0 { start_command(command)? } else { hand_over(id)? }
+        }
+    }
+
+    fn start_here(id: str) fails { NotStarted } { start_command(command_of(id)?)? }
+
+    fn show_list() fails { NotStarted } {
+        try { start_explorer("ms-settings:appsfeatures")? } catch { NotShown { why } => fail NotStarted { why } }
+    }
+}
+
+priv fn open_apps(root: u64, path: str) -> u64 needs { WinRegistry } {
+    let key: [u64; 1] = [0]
+    if std.os.target() is .Windows {
+        if WinRegistry.open_key(root, std.sys.utf8_to_utf16_nul(path).view_of(), 0, READ_KEY, mut key) != 0 { return 0 }
+    }
+    key[0]
+}
+
+priv fn name_of_app(key: u64, at: u32) -> Option<str> needs { WinRegistry } {
+    if std.os.target() is .Windows {
+        let name: Vec<u16> = [0u16 for _ in 0..LONGEST_NAME]
+        let len: [u32; 1] = [LONGEST_NAME.to_u32()]
+        if WinRegistry.name_at(key, at, mut name.slice_mut(0, LONGEST_NAME), mut len, .None, .None, .None, .None) == 0 {
+            return .Some(text_of(name, len[0].to_u64()))
+        }
+    }
+    .None
+}
+
+/// A text an app registered, or nothing.
+priv fn read_value(key: u64, app: str, name: str) -> str needs { WinRegistry } {
+    if std.os.target() is .Windows {
+        let data: Vec<u16> = [0u16 for _ in 0..LONGEST_TEXT]
+        let size: [u32; 1] = [(LONGEST_TEXT * 2).to_u32()]
+        if WinRegistry.value(key, std.sys.utf8_to_utf16_nul(app).view_of(), std.sys.utf8_to_utf16_nul(name).view_of(), TEXT, .None, mut data.slice_mut(0, LONGEST_TEXT), mut size) == 0 && size[0] >= 2 {
+            return text_of(data, size[0].to_u64() / 2 - 1)
+        }
+    }
+    ""
+}
+
+/// Whether a number an app registered is there and not 0.
+priv fn is_set(key: u64, app: str, name: str) -> bool needs { WinRegistry } {
+    if std.os.target() is .Windows {
+        let data: [u16; 2] = [0, 0]
+        let size: [u32; 1] = [4]
+        return WinRegistry.value(key, std.sys.utf8_to_utf16_nul(app).view_of(), std.sys.utf8_to_utf16_nul(name).view_of(), NUMBER, .None, mut data, mut size) == 0 && (data[0] != 0 || data[1] != 0)
+    }
+    false
+}
+
+priv fn text_of(wide: Vec<u16>, len: u64) -> str {
+    try { std.sys.utf16_slice_to_utf8(wide.view_of()[0..len])? } catch { std.sys.Utf16Invalid { .. } => "" }
+}
+
+/// What uninstalls the app `id`, read again every time.
+priv fn command_of(id: str) -> Command needs { WinRegistry, std.sys.Fs } fails { NotStarted } {
+    if id.starts_with("steam:") {
+        let number = id["steam:".len()..].clone()
+        if !is_number(number) { fail NotStarted { why: "Steam does not know it." } }
+        return Command { program: "steam://uninstall/$number" }
+    }
+    for (front, root, path) in places() {
+        if !id.starts_with(front) { continue }
+        let key = open_apps(root, path)
+        if key == 0 { continue }
+        let text = read_value(key, id[front.len()..], "UninstallString")
+        if std.os.target() is .Windows { let _ = WinRegistry.close_key(key) }
+        let .Some(command) = read_command(text) else { fail NotStarted { why: "It is not registered any more." } }
+        let there = command.program == "msiexec.exe" || { try { std.sys.Fs.stat(command.program)?.kind == .File } catch { std.sys.IoError { .. } => false } }
+        if !there { fail NotStarted { why: "Its uninstaller is gone. Try Windows Settings, under Apps." } }
+        return command
+    }
+    fail NotStarted { why: "It is not registered any more." }
+}
+
+/// Starts a command with the rights this program has.
+priv fn start_command(command: Command) needs { WinRun } fails { NotStarted } {
+    if std.os.target() is .Windows {
+        let (program, words) = (std.sys.utf8_to_utf16_nul(command.program), std.sys.utf8_to_utf16_nul(command.words))
+        if WinRun.run(0, .None, program.view_of(), words.view_of(), .None, SHOW_NORMALLY) <= SHELL_ERRORS { fail NotStarted { why: "Windows did not start it." } }
+    }
+}
+
+/// Starts a copy of Clot with the rights of the desktop, which then starts the uninstaller.
+priv fn hand_over(id: str) needs { WinRights, WinSys } fails { NotStarted } {
+    if std.os.target() is .Windows {
+        if id.contains("\"") || id.ends_with("\\") { fail NotStarted { why: "Its name cannot be passed on." } }
+        let token = desktop_token()
+        if token == 0 { fail NotStarted { why: "The Windows desktop is not running." } }
+        defer { let _ = WinSys.close(token) }
+        let path: Vec<u16> = [0u16 for _ in 0..1024]
+        let len = WinRights.own_path(0, mut path.slice_mut(0, 1024), 1024).to_u64()
+        if len == 0 || len >= 1024 { fail NotStarted { why: "Clot does not know where it is." } }
+        let line = std.sys.utf8_to_utf16_nul("\"${text_of(path, len)}\" $UNINSTALL_HERE \"$id\"")
+        // A STARTUPINFOW with nothing but its own size, and room for a PROCESS_INFORMATION.
+        let setup: [u64; 13] = [104, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        let made: [u64; 3] = [0, 0, 0]
+        // Without this, the uninstaller's window could open behind Clot.
+        let _ = WinRights.let_come_forward(ANY_PROGRAM)
+        let size = line.len()
+        if WinRights.start_with(token, 0, path.view_of(), mut line.slice_mut(0, size), 0, .None, .None, mut setup, mut made) == 0 {
+            fail NotStarted { why: "Windows did not start it (error ${WinSys.last_error()})." }
+        }
+        let _ = WinSys.close(made[0])
+        let _ = WinSys.close(made[1])
+    }
+}
+
+/// The rights of the desktop, which are those of the person and not of an administrator, or 0.
+priv fn desktop_token() -> u64 needs { WinRights, WinSys } {
+    let copy: [u64; 1] = [0]
+    if std.os.target() is .Windows {
+        let id: [u32; 1] = [0]
+        let _ = WinRights.program_of(WinRights.desktop(), mut id)
+        if id[0] == 0 { return 0 }
+        let program = WinRights.open_program(QUERY_PROCESS, 0, id[0])
+        if program == 0 { return 0 }
+        defer { let _ = WinSys.close(program) }
+        let token: [u64; 1] = [0]
+        if WinRights.open_token(program, COPY_TOKEN, mut token) == 0 { return 0 }
+        defer { let _ = WinSys.close(token[0]) }
+        if WinRights.copy_token(token[0], USE_TOKEN, .None, IMPERSONATE, PRIMARY, mut copy) == 0 { return 0 }
+    }
+    copy[0]
+}

@@ -1,7 +1,7 @@
 namespace clot
 
 /// Asks to move the item at `path`, by its menu, and waits as long as a person would.
-fn Screen.ask(mut screen: Screen, path: str) needs { Folders, Volume, FileManager, Trash, std.sys.Fs, std.sys.Clock, std.sys.Clock.TestControl, std.tasks.Tasks, ui.desktop.Host } {
+fn Screen.ask(mut screen: Screen, path: str) needs { Folders, Volume, FileManager, Uninstaller, Trash, std.sys.Fs, std.sys.Clock, std.sys.Clock.TestControl, std.tasks.Tasks, ui.desktop.Host } {
     tell(mut screen.app.s, .OpenItem(find(screen.app.s, path), 100.0, 200.0))
     screen.show()
     screen.choose(.ToBin)
@@ -13,7 +13,7 @@ priv fn answer(name: str) -> ui.Id {
 }
 
 test "a move asks first, with the whole path, the size and the number of files" {
-    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash } {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash, NoUninstaller } {
         std.sys.Clock.Test.set_step(std.time.millis(1))
         make_drive()?
         let screen = Screen.open(scanned("/drive"))
@@ -25,7 +25,7 @@ test "a move asks first, with the whole path, the size and the number of files" 
 }
 
 test "Enter, Escape and Cancel move nothing, and neither does a click beside the question" {
-    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash } {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash, NoUninstaller } {
         std.sys.Clock.Test.set_step(std.time.millis(1))
         make_drive()?
         let screen = Screen.open(scanned("/drive"))
@@ -48,7 +48,7 @@ test "Enter, Escape and Cancel move nothing, and neither does a click beside the
 }
 
 test "the button moves the item, and the map, the list and the totals follow" {
-    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash } {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash, NoUninstaller } {
         std.sys.Clock.Test.set_step(std.time.millis(1))
         make_drive()?
         let screen = Screen.open(scanned("/drive"))
@@ -72,7 +72,7 @@ test "the button moves the item, and the map, the list and the totals follow" {
 }
 
 test "the second click of a double click is no answer" {
-    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash } {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash, NoUninstaller } {
         std.sys.Clock.Test.set_step(std.time.millis(1))
         make_drive()?
         let s = scanned("/drive")
@@ -87,7 +87,7 @@ test "the second click of a double click is no answer" {
 }
 
 test "an item that changed while the question was up stays, and says why" {
-    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash } {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash, NoUninstaller } {
         std.sys.Clock.Test.set_step(std.time.millis(1))
         make_drive()?
         let s = scanned("/drive")
@@ -103,7 +103,7 @@ test "an item that changed while the question was up stays, and says why" {
 }
 
 test "nothing can be moved while a scan runs, not even with the question already up" {
-    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash } {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash, NoUninstaller } {
         std.sys.Clock.Test.set_step(std.time.millis(1))
         make_drive()?
         let s = scanned("/drive")
@@ -123,7 +123,7 @@ test "nothing can be moved while a scan runs, not even with the question already
 }
 
 test "a yes without a question, or for an item already gone, does nothing" {
-    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash } {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash, NoUninstaller } {
         std.sys.Clock.Test.set_step(std.time.millis(1))
         make_drive()?
         let s = scanned("/drive")
@@ -147,4 +147,56 @@ test "a long path is cut into lines without losing a letter" {
         back.push(line)
     }
     assert back == path
+}
+
+/// A drive with one app that `SomeApps` knows, opened with the question about it on screen.
+priv fn ask_to_uninstall() -> Screen needs { Folders, Volume, FileManager, Uninstaller, Trash, std.sys.Fs, std.sys.Clock, std.sys.Clock.TestControl, std.tasks.Tasks, ui.desktop.Host, ui.desktop.MemoryDesktopCtrl } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/Program Files/Editor/bin")?
+    std.sys.Fs.write("/Program Files/Editor/bin/editor.exe", [1u8 for _ in 0..2_000_000])?
+    let screen = Screen.open(scanned("/"))
+    tell(mut screen.app.s, .OpenItem(find(screen.app.s, "/Program Files/Editor/bin"), 100.0, 200.0))
+    screen.show()
+    screen.choose(.Uninstall)
+    std.sys.Clock.Test.advance(std.time.seconds(2))
+    screen
+}
+
+test "uninstalling asks first, about the whole app, and every way out starts nothing" {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash, SomeApps } {
+        std.sys.Clock.Test.set_step(std.time.millis(1))
+        for input in [ui.Input.Key { key: .Enter }, ui.Input.Key { key: .Escape }, ui.Input.Activate { id: answer("cancel") }] {
+            let screen = ask_to_uninstall()?
+            assert screen.app.s.asked is .None && screen.app.s.leaving is .Some(leaving) && leaving.app.name == "Editor" && leaving.what.path == "/Program Files/Editor" && leaving.what.size == 2_000_000
+            screen.input(input)
+            assert screen.app.s.leaving is .None && screen.app.s.notice == "" && !std.sys.Fs.exists("/started")?
+        }
+    }
+}
+
+test "the button starts the app's own uninstaller, and Clot moves nothing itself" {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash, SomeApps } {
+        std.sys.Clock.Test.set_step(std.time.millis(1))
+        let screen = ask_to_uninstall()?
+        screen.input(.Activate { id: answer("move") })
+        assert std.sys.Fs.read_text("/started")? == "all:editor"
+        assert std.sys.Fs.exists("/Program Files/Editor/bin/editor.exe")? && !std.sys.Fs.exists("/bin-of-test/item")?
+        assert screen.app.s.leaving is .None && screen.app.s.notice == "The uninstaller of Editor is starting. Scan again once it is done."
+    }
+}
+
+test "a double click does not start an uninstaller, and a scan offers none" {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash, SomeApps } {
+        std.sys.Clock.Test.set_step(std.time.millis(1))
+        let screen = ask_to_uninstall()?
+        tell(mut screen.app.s, .CancelMove)
+        let bin = find(screen.app.s, "/Program Files/Editor/bin")
+        tell(mut screen.app.s, .OpenItem(bin, 1.0, 1.0))
+        tell(mut screen.app.s, .Do(.Uninstall))
+        tell(mut screen.app.s, .UninstallNow)
+        assert screen.app.s.leaving is .Some(_) && !std.sys.Fs.exists("/started")?
+        tell(mut screen.app.s, .CancelMove)
+        screen.app.s.scanning = true
+        tell(mut screen.app.s, .OpenItem(bin, 1.0, 1.0))
+        assert screen.app.s.item_menu is .Some(menu) && menu.offer is .Nothing
+    }
 }

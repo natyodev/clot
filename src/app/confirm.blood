@@ -1,5 +1,5 @@
-/// The question before anything moves to the Recycle Bin. It looks like nothing else in Clot:
-/// bone white, between black and yellow stripes.
+/// The questions before anything moves to the Recycle Bin or is uninstalled. They look like
+/// nothing else in Clot: bone white, between black and yellow stripes.
 namespace clot
 
 priv const BONE: u32 = 0xefe8dc
@@ -25,8 +25,41 @@ pub struct Asked {
     pub since: u64
 }
 
+/// The app the other question is about, and its folder as it was when the question came up.
+pub struct Leaving {
+    pub app: Installed
+    pub what: Asked
+}
+
+pub fn Leaving.is_steam(leaving: Leaving) -> bool { leaving.app.id.starts_with("steam:") }
+
+/// What a question says, and what its first button does.
+priv struct Question {
+    ask: str
+    /// Below the size, in gray.
+    calm: str
+    /// Below that, in red: the first line in bold.
+    red: Vec<str> = []
+    yes: str
+    go: Msg
+}
+
 pub fn draw_confirm(s: State, mut v: ui.View<Msg>) {
-    let .Some(asked) = s.asked else { return }
+    if s.asked is .Some(asked) {
+        let red: Vec<str> = if is_installed(asked.path) { ["This belongs to an installed program.", "Uninstalling it, from its menu or in Windows Settings, is the cleaner way."] } else { [] }
+        draw_question(mut v, asked, Question {
+            ask: "Move this to the Recycle Bin?", calm: "It stays in the Recycle Bin, and the space stays taken, until you empty the bin.", red, yes: "Move to Recycle Bin", go: .MoveNow
+        })
+    } else if s.leaving is .Some(leaving) {
+        let steam = leaving.is_steam()
+        draw_question(mut v, leaving.what, Question {
+            ask: "Uninstall this?", calm: if steam { "Steam opens and asks once more." } else { "Its own uninstaller opens, and may ask more." }
+            red: ["This cannot be undone.", "Saved games and settings may be deleted too."], yes: if steam { "Uninstall with Steam" } else { "Start its uninstaller" }, go: .UninstallNow
+        })
+    }
+}
+
+priv fn draw_question(mut v: ui.View<Msg>, asked: Asked, q: Question) {
     let lines = in_lines(asked.path, ((PANEL_W - SIDE * 2.0 - 24.0) / (PATH_SIZE * MONO_LETTER)).to_u64())
     let veil = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x000000, 0.72)) })
     v.stack("confirm", ui.Box { style: veil, ..ui.Box.fill() }) { mut v =>
@@ -37,23 +70,22 @@ pub fn draw_confirm(s: State, mut v: ui.View<Msg>) {
             v.col("panel", ui.Box { w: .Fixed(PANEL_W), h: .Hug, style: v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(rgb(BONE)) }) }) { mut v =>
                 draw_stripes(mut v, "stripes_top")
                 v.col("text", ui.Box { h: .Hug, pad: ui.Insets { left: SIDE, right: SIDE, top: 20.0, bottom: 18.0 } }) { mut v =>
-                    v.text_box("ask", "Move this to the Recycle Bin?", .Hug, .Fixed(30.0), words(mut v, 20.0, ui.FACE_BOLD, BONE_INK))
+                    v.text_box("ask", q.ask, .Hug, .Fixed(30.0), words(mut v, 20.0, ui.FACE_BOLD, BONE_INK))
                     v.text_box("name", ui.tokens.fit(asked.name, 56, .Middle), .Hug, .Fixed(24.0), words(mut v, 14.0, ui.FACE_MEDIUM, BONE_INK))
                     v.col("path", ui.Box { h: .Hug, pad: ui.Insets.xy(12.0, 8.0), style: v.style(ui.Style { bg: .Some(rgb(0xdcd3c4)) }) }) { mut v =>
                         for i in 0..lines.len() { v.text_box("line$i", lines[i], .Hug, .Fixed(PATH_LINE), words(mut v, PATH_SIZE, ui.FACE_MONO, BONE_INK)) }
                     }
                     v.spacer("gap1", .Fixed(1.0), .Fixed(12.0))
                     v.text_box("how_much", amount(asked), .Hug, .Fixed(22.0), words(mut v, 14.0, ui.FACE_MONO, BONE_INK))
-                    v.text_box("later", "It stays in the Recycle Bin, and the space stays taken, until you empty the bin.", .Hug, .Fixed(20.0), words(mut v, 12.5, ui.FACE_REGULAR, BONE_MUTED))
-                    if is_installed(asked.path) {
-                        v.spacer("gap2", .Fixed(1.0), .Fixed(8.0))
-                        v.text_box("program", "This belongs to an installed program.", .Hug, .Fixed(18.0), words(mut v, 12.5, ui.FACE_BOLD, 0x9b0b16))
-                        v.text_box("program2", "Uninstalling it from Windows Settings, under Apps, is the cleaner way.", .Hug, .Fixed(18.0), words(mut v, 12.5, ui.FACE_REGULAR, 0x9b0b16))
+                    v.text_box("later", q.calm, .Hug, .Fixed(20.0), words(mut v, 12.5, ui.FACE_REGULAR, BONE_MUTED))
+                    for i in 0..q.red.len() {
+                        if i == 0 { v.spacer("gap2", .Fixed(1.0), .Fixed(8.0)) }
+                        v.text_box("red$i", q.red[i], .Hug, .Fixed(18.0), words(mut v, 12.5, if i == 0 { ui.FACE_BOLD } else { ui.FACE_REGULAR }, 0x9b0b16))
                     }
                     v.spacer("gap3", .Fixed(1.0), .Fixed(18.0))
                     v.row("buttons", ui.Box { h: .Fixed(34.0), align: .Center, gap: 12.0 }) { mut v =>
                         v.space()
-                        draw_answer(mut v, "move", "Move to Recycle Bin", 0xefe8dc, 0xdcd3c4, BONE_INK, .MoveNow)
+                        draw_answer(mut v, "move", q.yes, 0xefe8dc, 0xdcd3c4, BONE_INK, q.go)
                         draw_answer(mut v, "cancel", "Cancel", BONE_INK, 0x33292a, 0xffffff, .CancelMove)
                     }
                 }
