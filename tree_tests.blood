@@ -1,0 +1,102 @@
+namespace clot
+
+test "sizes and file counts add up to every parent" {
+    let t = Tree.new("/drive")
+    let a = t.add_dir(ROOT, "a")
+    let b = t.add_dir(a, "b")
+    let _ = t.add_file(b, "movie.mp4", 900)
+    let _ = t.add_small_files(a, 50, 7)
+    assert t.nodes[b.to_u64()].size == 900
+    assert t.nodes[a.to_u64()].size == 950
+    assert t.nodes[a.to_u64()].files == 8
+    assert t.nodes[0].size == 950
+    assert t.nodes[0].files == 8
+}
+
+test "paths join the names from the root down" {
+    let t = Tree.new("/drive")
+    let a = t.add_dir(ROOT, "a")
+    let f = t.add_file(a, "movie.mp4", 1)
+    assert t.path(ROOT) == "/drive"
+    assert t.path(f) == "/drive/a/movie.mp4"
+}
+
+test "children come biggest first" {
+    let t = Tree.new("/drive")
+    let small = t.add_file(ROOT, "small", 10)
+    let big = t.add_file(ROOT, "big", 30)
+    let mid = t.add_file(ROOT, "mid", 20)
+    assert t.children(ROOT) == [big, mid, small]
+}
+
+test "biggest folders skip files and stop at the count" {
+    let t = Tree.new("/drive")
+    let a = t.add_dir(ROOT, "a")
+    let b = t.add_dir(a, "b")
+    let c = t.add_dir(ROOT, "c")
+    let _ = t.add_file(b, "x", 5)
+    let _ = t.add_file(a, "y", 5)
+    let _ = t.add_file(c, "z", 7)
+    let _ = t.add_file(ROOT, "huge", 500)
+    assert t.biggest_folders(2) == [a, c]
+    assert t.biggest_folders(20) == [a, c, b]
+}
+
+test "removing the first, middle and last child keeps the others" {
+    for gone in 0..3u64 {
+        let t = Tree.new("/drive")
+        let ids = [t.add_file(ROOT, "a", 1), t.add_file(ROOT, "b", 2), t.add_file(ROOT, "c", 4)]
+        assert t.remove(ids[gone])
+        assert t.children(ROOT).len() == 2
+        assert !t.children(ROOT).contains(ids[gone])
+        assert t.nodes[0].size == 7 - (1u64 << gone)
+        assert t.nodes[0].files == 2
+    }
+}
+
+test "the root cannot be removed, and nothing is removed twice" {
+    let t = Tree.new("/drive")
+    let a = t.add_dir(ROOT, "a")
+    let _ = t.add_file(a, "x", 5)
+    assert !t.remove(ROOT)
+    assert t.remove(a)
+    assert !t.remove(a)
+    assert t.nodes[0].size == 0
+}
+
+/// Recounts a folder from its children instead of trusting the running totals.
+priv fn recount(t: Tree, id: u32) -> (u64, u64) {
+    let kids = t.children(id)
+    if t.nodes[id.to_u64()].kind != .Dir { return (t.nodes[id.to_u64()].size, t.nodes[id.to_u64()].files) }
+    let size: u64 = 0
+    let files: u64 = 0
+    for k in kids {
+        let (s, f) = recount(t, k)
+        assert s == t.nodes[k.to_u64()].size && f == t.nodes[k.to_u64()].files
+        size += s
+        files += f
+    }
+    (size, files)
+}
+
+test "totals stay right through random adds and removes" (seed: u64) {
+    let t = Tree.new("/drive")
+    let r = std.rand.seeded(seed)
+    let dirs: Vec<u32> = [ROOT]
+    for step in 0..300u64 {
+        let parent = dirs[r.below(dirs.len())]
+        let pick = r.below(10)
+        if pick < 3 { dirs.push(t.add_dir(parent, "d${step}")) }
+        else if pick < 7 { let _ = t.add_file(parent, "f${step}", r.below(100_000)) }
+        else if pick < 9 { let _ = t.add_small_files(parent, r.below(1000), 1 + r.below(9)) }
+        else {
+            let kids = t.children(ROOT)
+            if kids.len() > 0 {
+                assert t.remove(kids[r.below(kids.len())])
+                dirs = [ROOT]
+            }
+        }
+    }
+    let (size, files) = recount(t, ROOT)
+    assert size == t.nodes[0].size && files == t.nodes[0].files
+}
