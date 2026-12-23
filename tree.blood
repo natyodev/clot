@@ -92,6 +92,7 @@ pub fn Tree.remove(mut t: Tree, id: u32) -> bool {
     true
 }
 
+/// The full path of `id`, with the separator its root uses: only Windows roots lack a leading `/`.
 pub fn Tree.path(t: Tree, id: u32) -> str {
     let names: Vec<u32> = []
     let up = id
@@ -101,7 +102,11 @@ pub fn Tree.path(t: Tree, id: u32) -> str {
     }
     names.reverse()
     let path = t.nodes[names[0].to_u64()].name.clone()
-    for i in 1..names.len() { path = std.path.join(path, t.nodes[names[i].to_u64()].name) }
+    let slash = if path.starts_with("/") { "/" } else { "\\" }
+    for i in 1..names.len() {
+        if !path.ends_with(slash) { path.push(slash) }
+        path.push(t.nodes[names[i].to_u64()].name)
+    }
     path
 }
 

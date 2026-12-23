@@ -100,3 +100,11 @@ test "totals stay right through random adds and removes" (seed: u64) {
     let (size, files) = recount(t, ROOT)
     assert size == t.nodes[0].size && files == t.nodes[0].files
 }
+
+test "paths keep the separator their root uses" {
+    let c = Tree.new("C:\\")
+    let users = c.add_dir(ROOT, "Users")
+    assert c.path(c.add_dir(users, "me")) == "C:\\Users\\me"
+    let root = Tree.new("/")
+    assert root.path(root.add_dir(ROOT, "usr")) == "/usr"
+}
