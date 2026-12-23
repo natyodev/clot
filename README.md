@@ -2,7 +2,7 @@
 
 Clot finds what is blocking your drive. It shows what is filling a disk and lets you safely move it to the Recycle Bin.
 
-It is a native desktop app written in [Blood](https://github.com/anomalyco/blood), for Windows and Mac. It is at an early stage: today it only scans a folder and prints the biggest ones.
+It is a native desktop app written in [Blood](https://github.com/anomalyco/blood), for Windows and Mac. It is at an early stage: today it maps what fills your main Windows drive, or any folder you choose. It cannot delete anything yet.
 
 ## Build and test
 
@@ -10,3 +10,9 @@ It is a native desktop app written in [Blood](https://github.com/anomalyco/blood
 blood test
 blood build clot.main -o clot
 ```
+
+`clot` opens the window. `clot --list FOLDER` prints the biggest folders instead.
+
+## Keys
+
+Ctrl+O chooses a folder, F5 scans again, Backspace goes up a folder and Escape clears the selection. Double-click a folder on the map to zoom in.
