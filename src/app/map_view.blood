@@ -42,6 +42,8 @@ pub fn draw_map(s: State, area: ui.Rect, mut v: ui.View<Msg>) {
 priv fn map_input(s: State, area: ui.Rect, e: ui.InputEvent) -> ui.Reply<Msg> {
     let under: Option<u32> = if tile_at(s.scan.tree, s.folder, area, e.x, e.y) is .Some(tile) { .Some(tile.id) } else { .None }
     match e.kind {
+        .Down { button: .Right, .. } => right_click(under, e)
+        .Move if s.aiming => right_click(under, e)
         .Move => if under == s.hover { .Pass } else { .Send(.Hover(under)) }
         .Leave => .Send(.Hover(.None))
         .Down { button: .Left, clicks } => {
@@ -50,6 +52,11 @@ priv fn map_input(s: State, area: ui.Rect, e: ui.InputEvent) -> ui.Reply<Msg> {
         }
         _ => .Pass
     }
+}
+
+/// Opens the menu of what is `under` the pointer. The menu is placed in the window, not in the view.
+pub fn right_click(under: Option<u32>, e: ui.InputEvent) -> ui.Reply<Msg> {
+    if under is .Some(id) { .Send(.OpenItem(id, e.rect.x + e.x, e.rect.y + e.y)) } else { .Pass }
 }
 
 /// Half a point off each side leaves a thin gap between neighbors.

@@ -1,0 +1,106 @@
+/// The menu of one item, opened with the right button on the map or the list.
+namespace clot
+
+pub const ITEM_MENU_W: f32 = 270.0
+priv const PAD: f32 = 5.0
+priv const NAME_H: f32 = 24.0
+priv const ACTION_H: f32 = 26.0
+priv const LINE_H: f32 = 9.0
+priv const WHY_H: f32 = 20.0
+
+@derive(Copy, Eq)
+pub enum Action { ZoomIn, ScanOnly, OpenFolder, PointAt, CopyPath, ToBin }
+
+/// The open menu: whose it is, where, and which row is chosen.
+pub struct ItemMenu {
+    pub id: u32
+    pub x: f32
+    pub y: f32
+    pub row: u32 = 0
+    /// Why the item cannot go to the Recycle Bin, or nothing when it can.
+    pub why: str = ""
+}
+
+/// What the menu of an item offers. Moving to the Recycle Bin is always last.
+pub fn State.actions(s: State, id: u32) -> Vec<Action> {
+    match s.scan.tree.nodes[id.to_u64()].kind {
+        .Dir => if id == ROOT { [.ZoomIn, .ScanOnly, .OpenFolder, .CopyPath] } else { [.ZoomIn, .ScanOnly, .OpenFolder, .CopyPath, .ToBin] }
+        .File => [.PointAt, .CopyPath, .ToBin]
+        .SmallFiles => [.OpenFolder, .CopyPath]
+    }
+}
+
+/// How many rows can be chosen: all but a dimmed last one.
+pub fn State.choices(s: State, menu: ItemMenu) -> u32 {
+    let all = s.actions(menu.id).len().to_u32()
+    if menu.why == "" { all } else { all - 1 }
+}
+
+priv fn action_label(action: Action, kind: NodeKind) -> str {
+    match action {
+        .ZoomIn => "Zoom in"
+        .ScanOnly => "Scan only this folder"
+        .OpenFolder => if kind == .SmallFiles { "Open their folder" } else { "Open in File Explorer" }
+        .PointAt => "Show in File Explorer"
+        .CopyPath => if kind == .SmallFiles { "Copy the folder's path" } else { "Copy path" }
+        .ToBin => "Move to Recycle Bin..."
+    }
+}
+
+pub fn draw_item_menu(s: State, mut v: ui.View<Msg>) {
+    let .Some(menu) = s.item_menu else { return }
+    let node = s.scan.tree.nodes[menu.id.to_u64()]
+    let actions = s.actions(menu.id)
+    let choices = s.choices(menu)
+    let has_bin = actions[actions.len() - 1] == .ToBin
+    let h = PAD * 2.0 + NAME_H + ACTION_H * actions.len().to_f32() + LINE_H * (if has_bin { 2.0 } else { 1.0 }) + if menu.why == "" { 0.0 } else { WHY_H }
+    v.stack("item_menu", ui.Box { style: v.style(ui.Style { overlay: true, blocks_input: true }), ..ui.Box.fill() }) { mut v =>
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .CloseItem)
+        v.key(ui.KeyIn.Hotkey { id: RIGHT_CLICK }, ui.Mods {}, .CloseItem)
+        v.key(ui.KeyIn.Down, ui.Mods {}, .ItemRow((menu.row + 1) % choices))
+        v.key(ui.KeyIn.Up, ui.Mods {}, .ItemRow((menu.row + choices - 1) % choices))
+        v.key(ui.KeyIn.Enter, ui.Mods {}, .Do(actions[menu.row.to_u64()]))
+        v.rect("outside", ui.Box.fill())
+        v.on_click(.CloseItem)
+        v.decorative()
+        let at = ui.Insets { left: kept_inside(menu.x, ITEM_MENU_W, v.width()), top: kept_inside(menu.y, h, v.height()) }
+        v.col("place", ui.Box { pad: at, ..ui.Box.fill() }) { mut v =>
+            let panel = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(rgb(0x100c0d)), border_w: 1.0, border: .Some(rgb(0x4a3d40)), radius: 2.0, pad: ui.Insets.xy(1.0, PAD) })
+            v.col("panel", ui.Box { w: .Fixed(ITEM_MENU_W), h: .Fixed(h), style: panel }) { mut v =>
+                v.row("whose", ui.Box { h: .Fixed(NAME_H), align: .Center, gap: 10.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                    v.text_box("name", ui.tokens.fit(label(node), 24, .Middle), .Hug, .Hug, words(mut v, 11.5, ui.FACE_REGULAR, INK_MUTED))
+                    v.space()
+                    v.text_box("size", show_size(node.size), .Hug, .Hug, words(mut v, 11.0, ui.FACE_MONO, INK_MUTED))
+                }
+                line_between(mut v, "top")
+                for i in 0..actions.len() {
+                    if actions[i] == .ToBin {
+                        line_between(mut v, "last")
+                        if menu.why != "" {
+                            draw_dimmed(mut v, action_label(.ToBin, node.kind), menu.why)
+                            continue
+                        }
+                    }
+                    draw_menu_row(mut v, "action$i", i.to_u32() == menu.row, action_label(actions[i], node.kind), "", .Do(actions[i]))
+                }
+            }
+        }
+    }
+}
+
+/// Something `long` starting at `at`, moved back as far as it takes to end inside `room`.
+pub fn kept_inside(at: f32, long: f32, room: f32) -> f32 {
+    std.num.max<f32>(std.num.min<f32>(at, room - long - 4.0), 4.0)
+}
+
+priv fn line_between(mut v: ui.View<Msg>, key: str) {
+    v.col(key, ui.Box { h: .Fixed(LINE_H), justify: .Center }) { mut v => rule(mut v, "line") }
+}
+
+/// The row that cannot be chosen, with the reason under it.
+priv fn draw_dimmed(mut v: ui.View<Msg>, what: str, why: str) {
+    v.col("dimmed", ui.Box { h: .Fixed(ACTION_H + WHY_H), pad: ui.Insets { left: 12.0, top: 5.0 } }) { mut v =>
+        v.text_box("what", what, .Hug, .Fixed(18.0), words(mut v, 12.0, ui.FACE_MONO, 0x5e5254))
+        v.text_box("why", why, .Hug, .Fixed(18.0), words(mut v, 11.0, ui.FACE_REGULAR, INK_MUTED))
+    }
+}

@@ -1,0 +1,211 @@
+/// Finds whole apps, games and folders of your own: what is worth deciding about, between the
+/// containers above it, such as Program Files, and the parts inside it.
+namespace clot
+
+/// What a folder is, judged by its name, where it is and what is in it. Every place but `Item`
+/// is a shelf: it is never listed, and the folders on it are looked at instead.
+@derive(Copy, Eq)
+priv enum Place {
+    /// One app, game or folder of someone's own.
+    Item
+    /// The top of a drive.
+    Top
+    /// Apps, and makers of apps with a folder for each: Program Files.
+    Apps
+    /// A launcher with its games in it: Steam itself.
+    Launcher
+    SteamApps
+    Games
+    Users
+    Home
+    AppData
+    /// `Library` on a Mac.
+    Library
+    /// What a person keeps: Documents, Downloads.
+    Own
+    /// A copy of those kept online: OneDrive.
+    Cloud
+    /// A scanned folder that nothing is known about.
+    Unknown
+    /// Whatever is on it is one item each: a maker's folder, store apps.
+    Plain
+}
+
+/// The `count` biggest apps, games and own folders, biggest first. None is inside another.
+pub fn Tree.biggest_apps(t: Tree, count: u64) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let todo: Vec<(u32, Place)> = [(ROOT, place_of_root(t))]
+    while todo.try_pop() is .Some((shelf, place)) {
+        for id in folders_in(t, shelf) {
+            match folder_place(t, place, id) {
+                .Item => if place != .Launcher || !is_part(lower_name(t, id)) { out.push(id) }
+                found => todo.push((id, found))
+            }
+        }
+    }
+    sort_biggest_first(t, mut out)
+    out.truncate(count)
+    out
+}
+
+/// Where the scan started, told from its path.
+priv fn place_of_root(t: Tree) -> Place {
+    if holds_games(t, ROOT) { return .Launcher }
+    let path = std.text.ascii_lower_str(t.nodes[0].name).replace("\\", "/")
+    let place: Place = if path.starts_with("//") { .Unknown } else { .Top }
+    let parts = std.text.split(path, "/")
+    for i in 0..parts.len() {
+        if parts[i] == "" || i == 0 && parts[i].ends_with(":") { continue }
+        let unnamed: Place = match place {
+            .Top | .Home | .Own | .Cloud | .Unknown => .Unknown
+            _ => .Plain
+        }
+        place = place_by_name(place, parts[i]) ?? unnamed
+        if place == .Item { place = .Plain }
+    }
+    place
+}
+
+/// What the folder `id` on a shelf is.
+priv fn folder_place(t: Tree, shelf: Place, id: u32) -> Place {
+    let place = place_by_name(shelf, lower_name(t, id)) ?? place_by_content(t, shelf, id)
+    // With mostly loose files on a shelf, looking only at its folders would lose the space.
+    if place is .Own | .Cloud && loose_files(t, id) * 2 >= t.nodes[id.to_u64()].size { .Item } else { place }
+}
+
+priv fn place_by_content(t: Tree, shelf: Place, id: u32) -> Place {
+    if shelf == .SteamApps { return .Item }
+    if holds_games(t, id) { return .Launcher }
+    if shelf is .Top | .Apps | .Unknown && (is_maker(t, id) || has_launcher(t, id)) { .Plain } else { .Item }
+}
+
+/// What the name says, in lower case, or `.None` when only what is inside can tell.
+priv fn place_by_name(shelf: Place, name: str) -> Option<Place> {
+    if shelf == .Users { return .Some(.Home) }
+    match name {
+        "steamapps" => return .Some(.SteamApps)
+        "common" if shelf == .SteamApps => return .Some(.Games)
+        "games" | "epic games" | "riot games" | "xboxgames" | "gog games" | "ea games" | "origin games" | "rockstar games" | "amazon games" => return .Some(.Games)
+        _ => {}
+    }
+    match shelf {
+        .Top => match name {
+            "program files" | "program files (x86)" | "programdata" | "applications" | "opt" => .Some(.Apps)
+            "users" | "home" => .Some(.Users)
+            "library" => .Some(.Library)
+            "windows" | "windows.old" | "$$recycle.bin" | "system volume information" | "recovery" => .Some(.Item)
+            _ => own_place(name)
+        }
+        .Home => match name {
+            "appdata" => .Some(.AppData)
+            "applications" => .Some(.Apps)
+            "library" => .Some(.Library)
+            _ => own_place(name)
+        }
+        .AppData => if name is "local" | "locallow" | "roaming" { .Some(.Apps) } else { .None }
+        .Library => match name {
+            "application support" => .Some(.Apps)
+            "containers" | "group containers" | "caches" => .Some(.Plain)
+            _ => .None
+        }
+        .Apps => match name {
+            "programs" => .Some(.Apps)
+            "packages" | "windowsapps" => .Some(.Plain)
+            "common files" | "temp" | "package cache" => .Some(.Item)
+            _ => .None
+        }
+        .Cloud => own_place(name)
+        .Own => if name is "repos" | "github" { .Some(.Own) } else { .None }
+        .Games => if name == "library" { .Some(.Games) } else { .None }
+        _ => .None
+    }
+}
+
+priv fn own_place(name: str) -> Option<Place> {
+    if name.starts_with("onedrive - ") { return .Some(.Cloud) }
+    match name {
+        "documents" | "desktop" | "downloads" | "pictures" | "videos" | "movies" | "music" | "source" | "repos" | "projects" | "development" | "dev" => .Some(.Own)
+        "onedrive" | "dropbox" | "google drive" | "iclouddrive" => .Some(.Cloud)
+        _ => .None
+    }
+}
+
+/// Whether a folder is a launcher with its games in it.
+priv fn holds_games(t: Tree, id: u32) -> bool {
+    let launcher = lower_name(t, id) is "gog galaxy" | "ubisoft game launcher"
+    for sub in folders_in(t, id) {
+        let name = lower_name(t, sub)
+        if name == "steamapps" || launcher && name == "games" { return true }
+    }
+    false
+}
+
+priv fn has_launcher(t: Tree, id: u32) -> bool {
+    for sub in folders_in(t, id) { if holds_games(t, sub) { return true } }
+    false
+}
+
+/// Whether a folder only holds several programs of one maker, as `Program Files\Adobe` does.
+priv fn is_maker(t: Tree, id: u32) -> bool {
+    if has_program(t, id) { return false }
+    let programs: u64 = 0
+    for sub in folders_in(t, id) {
+        if is_part(lower_name(t, sub)) || !has_program(t, sub) && !has_program_below(t, sub) { continue }
+        programs += 1
+        if programs == 2 { return true }
+    }
+    false
+}
+
+/// Whether an `.exe` is directly in a folder. Small ones have no entry of their own, so they do not count.
+priv fn has_program(t: Tree, id: u32) -> bool {
+    let at = t.nodes[id.to_u64()].first_child
+    while at != NONE {
+        let i = at.to_u64()
+        if t.nodes[i].kind == .File && std.text.ascii_lower_str(t.nodes[i].name).ends_with(".exe") { return true }
+        at = t.nodes[i].next
+    }
+    false
+}
+
+priv fn has_program_below(t: Tree, id: u32) -> bool {
+    for sub in folders_in(t, id) { if has_program(t, sub) { return true } }
+    false
+}
+
+/// Names of the parts apps are made of, so that two of them do not look like two apps. `Git` has
+/// programs in `usr` and in `mingw64`, and many apps keep every version in a folder of its own.
+priv fn is_part(name: str) -> bool {
+    if name.byte(0) >= 48 && name.byte(0) <= 57 { return true }
+    for start in ["app-", "_", "{", "."] { if name.starts_with(start) { return true } }
+    name is "bin" | "bin32" | "bin64" | "binaries" | "lib" | "lib64" | "libs" | "libexec" | "library" | "dlls" | "usr" | "etc" | "share" | "root" | "opt"
+        | "x64" | "x86" | "amd64" | "arm64" | "win32" | "win64" | "win-x64" | "mingw32" | "mingw64" | "clang64" | "ucrt64"
+        | "app" | "apps" | "application" | "program" | "game" | "engine" | "boot" | "launcher" | "client" | "server" | "service" | "host"
+        | "resource" | "resources" | "data" | "common" | "shared" | "support" | "plugins" | "scripts" | "tools" | "utils" | "helpers" | "drivers"
+        | "runtime" | "redist" | "jre" | "jdk" | "jbr" | "python" | "node" | "sdk" | "packs" | "package" | "packages"
+        | "update" | "updater" | "updates" | "install" | "installer" | "installers" | "setup" | "uninstall" | "current" | "versions"
+        | "build" | "dist" | "out" | "debug" | "release" | "cache" | "appcache" | "steamui" | "temp"
+}
+
+priv fn loose_files(t: Tree, id: u32) -> u64 {
+    let size: u64 = 0
+    let at = t.nodes[id.to_u64()].first_child
+    while at != NONE {
+        if t.nodes[at.to_u64()].kind != .Dir { size += t.nodes[at.to_u64()].size }
+        at = t.nodes[at.to_u64()].next
+    }
+    size
+}
+
+/// The folders directly in `id` that hold anything.
+priv fn folders_in(t: Tree, id: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let at = t.nodes[id.to_u64()].first_child
+    while at != NONE {
+        if t.nodes[at.to_u64()].kind == .Dir && t.nodes[at.to_u64()].size > 0 { out.push(at) }
+        at = t.nodes[at.to_u64()].next
+    }
+    out
+}
+
+priv fn lower_name(t: Tree, id: u32) -> str { std.text.ascii_lower_str(t.nodes[id.to_u64()].name) }

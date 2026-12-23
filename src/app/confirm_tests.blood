@@ -1,0 +1,150 @@
+namespace clot
+
+/// Asks to move the item at `path`, by its menu, and waits as long as a person would.
+fn Screen.ask(mut screen: Screen, path: str) needs { Folders, Volume, FileManager, Trash, std.sys.Fs, std.sys.Clock, std.sys.Clock.TestControl, std.tasks.Tasks, ui.desktop.Host } {
+    tell(mut screen.app.s, .OpenItem(find(screen.app.s, path), 100.0, 200.0))
+    screen.show()
+    screen.choose(.ToBin)
+    std.sys.Clock.Test.advance(std.time.seconds(2))
+}
+
+priv fn answer(name: str) -> ui.Id {
+    ui.key("root").child("confirm").child("place").child("panel").child("text").child("buttons").child(name)
+}
+
+test "a move asks first, with the whole path, the size and the number of files" {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash } {
+        std.sys.Clock.Test.set_step(std.time.millis(1))
+        make_drive()?
+        let screen = Screen.open(scanned("/drive"))
+        screen.ask("/drive/work")
+        assert screen.app.s.asked is .Some(asked) && asked.path == "/drive/work" && asked.folder && asked.size == 700_000 && asked.files == 1
+        assert screen.w.rect_of(answer("move")) is .Some(_) && screen.w.rect_of(answer("cancel")) is .Some(_)
+        assert std.sys.Fs.exists("/drive/work/deep/data.zip")? && screen.app.s.notice == ""
+    }
+}
+
+test "Enter, Escape and Cancel move nothing, and neither does a click beside the question" {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash } {
+        std.sys.Clock.Test.set_step(std.time.millis(1))
+        make_drive()?
+        let screen = Screen.open(scanned("/drive"))
+        for input in [ui.Input.Key { key: .Enter }, ui.Input.Key { key: .Escape }, ui.Input.Activate { id: answer("cancel") }] {
+            screen.ask("/drive/work")
+            screen.input(input)
+            assert screen.app.s.asked is .None
+        }
+        // Enter cancels even with the other button in focus.
+        screen.ask("/drive/work")
+        screen.input(.Focus { id: answer("move") })
+        screen.input(.Key { key: .Enter })
+        assert screen.app.s.asked is .None
+        screen.ask("/drive/work")
+        screen.click(20.0, 400.0)
+        for key in [ui.KeyIn.Backspace, ui.KeyIn.F { n: 5 }, ui.KeyIn.Delete] { screen.input(.Key { key }) }
+        assert screen.app.s.asked is .Some(_) && !screen.app.s.scanning
+        assert std.sys.Fs.exists("/drive/work/deep/data.zip")? && screen.app.s.scan.tree.nodes[0].size == 1_000_000 && screen.app.s.notice == ""
+    }
+}
+
+test "the button moves the item, and the map, the list and the totals follow" {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash } {
+        std.sys.Clock.Test.set_step(std.time.millis(1))
+        make_drive()?
+        let screen = Screen.open(scanned("/drive"))
+        tell(mut screen.app.s, .Show(.Biggest))
+        assert screen.app.s.biggest.len() == 1
+        // Zoomed into the folder that goes away.
+        tell(mut screen.app.s, .Open(find(screen.app.s, "/drive/work/deep")))
+        tell(mut screen.app.s, .Show(.Biggest))
+        screen.ask("/drive/work")
+        let rev = screen.app.s.rev
+        screen.input(.Activate { id: answer("move") })
+        assert !std.sys.Fs.exists("/drive/work")? && std.sys.Fs.exists("/bin-of-test/item/deep/data.zip")?
+        assert screen.app.s.notice == "Moved work to the Recycle Bin. Empty the bin to free 683.6 KB."
+        assert screen.app.s.scan.tree.nodes[0].size == 300_000 && screen.app.s.scan.tree.nodes[0].files == 1
+        assert screen.app.s.folder == ROOT && screen.app.s.selected is .None && screen.app.s.biggest.len() == 0
+        assert screen.app.s.rev > rev && screen.app.s.moved && screen.app.s.asked is .None
+        tell(mut screen.app.s, .HideNotice)
+        tell(mut screen.app.s, .Rescan)
+        assert screen.app.s.notice == "" && !screen.app.s.moved
+    }
+}
+
+test "the second click of a double click is no answer" {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash } {
+        std.sys.Clock.Test.set_step(std.time.millis(1))
+        make_drive()?
+        let s = scanned("/drive")
+        tell(mut s, .OpenItem(find(s, "/drive/work"), 1.0, 1.0))
+        tell(mut s, .Do(.ToBin))
+        tell(mut s, .MoveNow)
+        assert s.asked is .Some(_) && std.sys.Fs.exists("/drive/work")?
+        std.sys.Clock.Test.advance(std.time.seconds(1))
+        tell(mut s, .MoveNow)
+        assert s.asked is .None && !std.sys.Fs.exists("/drive/work")?
+    }
+}
+
+test "an item that changed while the question was up stays, and says why" {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash } {
+        std.sys.Clock.Test.set_step(std.time.millis(1))
+        make_drive()?
+        let s = scanned("/drive")
+        tell(mut s, .OpenItem(find(s, "/drive/work"), 1.0, 1.0))
+        tell(mut s, .Do(.ToBin))
+        std.sys.Clock.Test.advance(std.time.seconds(1))
+        std.sys.Fs.remove_tree("/drive/work")?
+        std.sys.Fs.write("/drive/work", [7u8])?
+        tell(mut s, .MoveNow)
+        assert s.notice == "work was not moved. It is something else now. Scan again."
+        assert std.sys.Fs.exists("/drive/work")? && s.scan.tree.nodes[0].size == 1_000_000 && !s.moved
+    }
+}
+
+test "nothing can be moved while a scan runs, not even with the question already up" {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash } {
+        std.sys.Clock.Test.set_step(std.time.millis(1))
+        make_drive()?
+        let s = scanned("/drive")
+        let work = find(s, "/drive/work")
+        tell(mut s, .OpenItem(work, 1.0, 1.0))
+        s.scanning = true
+        tell(mut s, .Do(.ToBin))
+        assert s.asked is .None
+        s.scanning = false
+        tell(mut s, .OpenItem(work, 1.0, 1.0))
+        tell(mut s, .Do(.ToBin))
+        std.sys.Clock.Test.advance(std.time.seconds(1))
+        s.scanning = true
+        tell(mut s, .MoveNow)
+        assert s.notice.starts_with("work was not moved.") && std.sys.Fs.exists("/drive/work")?
+    }
+}
+
+test "a yes without a question, or for an item already gone, does nothing" {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash } {
+        std.sys.Clock.Test.set_step(std.time.millis(1))
+        make_drive()?
+        let s = scanned("/drive")
+        tell(mut s, .MoveNow)
+        assert s.notice == "" && std.sys.Fs.exists("/drive/work")?
+        let zip = find(s, "/drive/work/deep/data.zip")
+        assert s.scan.tree.remove(find(s, "/drive/work/deep"))
+        tell(mut s, .OpenItem(zip, 1.0, 1.0))
+        assert s.item_menu is .Some(menu) && menu.why == "This is not one item."
+    }
+}
+
+test "a long path is cut into lines without losing a letter" {
+    assert in_lines("abcdefgh", 3) == ["abc", "def", "gh"]
+    assert in_lines("abc", 3) == ["abc"]
+    assert in_lines("", 3) == [""]
+    let path = "C:\\Users\\Zoë\\日本語のとても長い名前\\film.mp4"
+    let back = ""
+    for line in in_lines(path, 10) {
+        assert line.str_width() <= 10
+        back.push(line)
+    }
+    assert back == path
+}

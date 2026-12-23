@@ -1,0 +1,113 @@
+/// The question before anything moves to the Recycle Bin. It looks like nothing else in Clot:
+/// bone white, between black and yellow stripes.
+namespace clot
+
+priv const BONE: u32 = 0xefe8dc
+priv const BONE_INK: u32 = 0x17110f
+priv const BONE_MUTED: u32 = 0x5b524c
+priv const HAZARD: u32 = 0xf5c211
+/// A whole number of stripes and gaps, so both ends of a strip look the same.
+priv const PANEL_W: f32 = 560.0
+priv const STRIPE: f32 = 14.0
+priv const SIDE: f32 = 26.0
+priv const PATH_LINE: f32 = 17.0
+priv const PATH_SIZE: f32 = 12.0
+
+/// The item the question is about, as it was when the question came up.
+pub struct Asked {
+    pub id: u32
+    pub name: str
+    pub path: str
+    pub folder: bool
+    pub size: u64
+    pub files: u64
+    /// When the question came up.
+    pub since: u64
+}
+
+pub fn draw_confirm(s: State, mut v: ui.View<Msg>) {
+    let .Some(asked) = s.asked else { return }
+    let lines = in_lines(asked.path, ((PANEL_W - SIDE * 2.0 - 24.0) / (PATH_SIZE * MONO_LETTER)).to_u64())
+    let veil = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x000000, 0.72)) })
+    v.stack("confirm", ui.Box { style: veil, ..ui.Box.fill() }) { mut v =>
+        // Enter cancels too, even with the other button in focus: nothing moves by a key held too long.
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .CancelMove)
+        v.key(ui.KeyIn.Enter, ui.Mods {}, .CancelMove)
+        v.col("place", ui.Box { align: .Center, justify: .Center, ..ui.Box.fill() }) { mut v =>
+            v.col("panel", ui.Box { w: .Fixed(PANEL_W), h: .Hug, style: v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(rgb(BONE)) }) }) { mut v =>
+                draw_stripes(mut v, "stripes_top")
+                v.col("text", ui.Box { h: .Hug, pad: ui.Insets { left: SIDE, right: SIDE, top: 20.0, bottom: 18.0 } }) { mut v =>
+                    v.text_box("ask", "Move this to the Recycle Bin?", .Hug, .Fixed(30.0), words(mut v, 20.0, ui.FACE_BOLD, BONE_INK))
+                    v.text_box("name", ui.tokens.fit(asked.name, 56, .Middle), .Hug, .Fixed(24.0), words(mut v, 14.0, ui.FACE_MEDIUM, BONE_INK))
+                    v.col("path", ui.Box { h: .Hug, pad: ui.Insets.xy(12.0, 8.0), style: v.style(ui.Style { bg: .Some(rgb(0xdcd3c4)) }) }) { mut v =>
+                        for i in 0..lines.len() { v.text_box("line$i", lines[i], .Hug, .Fixed(PATH_LINE), words(mut v, PATH_SIZE, ui.FACE_MONO, BONE_INK)) }
+                    }
+                    v.spacer("gap1", .Fixed(1.0), .Fixed(12.0))
+                    v.text_box("how_much", amount(asked), .Hug, .Fixed(22.0), words(mut v, 14.0, ui.FACE_MONO, BONE_INK))
+                    v.text_box("later", "It stays in the Recycle Bin, and the space stays taken, until you empty the bin.", .Hug, .Fixed(20.0), words(mut v, 12.5, ui.FACE_REGULAR, BONE_MUTED))
+                    if is_installed(asked.path) {
+                        v.spacer("gap2", .Fixed(1.0), .Fixed(8.0))
+                        v.text_box("program", "This belongs to an installed program.", .Hug, .Fixed(18.0), words(mut v, 12.5, ui.FACE_BOLD, 0x9b0b16))
+                        v.text_box("program2", "Uninstalling it from Windows Settings, under Apps, is the cleaner way.", .Hug, .Fixed(18.0), words(mut v, 12.5, ui.FACE_REGULAR, 0x9b0b16))
+                    }
+                    v.spacer("gap3", .Fixed(1.0), .Fixed(18.0))
+                    v.row("buttons", ui.Box { h: .Fixed(34.0), align: .Center, gap: 12.0 }) { mut v =>
+                        v.space()
+                        draw_answer(mut v, "move", "Move to Recycle Bin", 0xefe8dc, 0xdcd3c4, BONE_INK, .MoveNow)
+                        draw_answer(mut v, "cancel", "Cancel", BONE_INK, 0x33292a, 0xffffff, .CancelMove)
+                    }
+                }
+                draw_stripes(mut v, "stripes_bottom")
+            }
+        }
+    }
+}
+
+priv fn draw_answer(mut v: ui.View<Msg>, key: str, text: str, bg: u32, hover: u32, ink: u32, move msg: Msg) {
+    v.button_styled(key, text, v.style(ui.Style {
+        bg: .Some(rgb(bg)), hover_bg: .Some(rgb(hover)), pressed_bg: .Some(rgb(hover)), border_w: 1.0, border: .Some(rgb(BONE_INK)), radius: 2.0
+        color: .Some(rgb(ink)), hover_color: .Some(rgb(ink)), pressed_color: .Some(rgb(ink))
+        pad: ui.Insets.xy(18.0, 8.0), font: ui.Font.sized(13.0, ui.FACE_MEDIUM)
+    }), move msg)
+}
+
+/// `size in n files`, or only the size of one file.
+priv fn amount(asked: Asked) -> str {
+    if !asked.folder { return "${show_size(asked.size)}, 1 file" }
+    "${show_size(asked.size)} in ${show_count(asked.files)} ${if asked.files == 1 { "file" } else { "files" }}"
+}
+
+/// Cuts a path into lines of at most `cells` letters, so that all of it can be read.
+pub fn in_lines(path: str, cells: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let line = ""
+    let from: u64 = 0
+    while from < path.len() {
+        let next = from + std.text.decode_char(path, from).len
+        let letter: view str = path[from..next]
+        if line != "" && line.str_width() + letter.str_width() > cells {
+            out.push(line.clone())
+            line = ""
+        }
+        line.push(letter)
+        from = next
+    }
+    out.push(line)
+    out
+}
+
+/// Black and yellow, slanted, across the panel.
+priv fn draw_stripes(mut v: ui.View<Msg>, key: str) {
+    v.col(key, ui.Box { w: .Fixed(PANEL_W), h: .Fixed(STRIPE) }) { mut v =>
+        fill(mut v, ui.Rect.new(0.0, 0.0, PANEL_W, STRIPE), rgb(NIGHT))
+        let out: Vec<ui.engine.TriInst> = []
+        let ink = rgb(HAZARD)
+        let x: f32 = 0.0
+        while x + STRIPE * 2.0 <= PANEL_W {
+            out.push(ui.engine.tri_inst(x + STRIPE, 0.0, x + STRIPE * 2.0, 0.0, x + STRIPE, STRIPE, ink, ink, ink, 1.0, ui.engine.NO_CLIP, ui.engine.TRI_SHARP_CA))
+            out.push(ui.engine.tri_inst(x + STRIPE, 0.0, x + STRIPE, STRIPE, x, STRIPE, ink, ink, ink, 1.0, ui.engine.NO_CLIP, ui.engine.TRI_SHARP_AB))
+            x += STRIPE * 2.0
+        }
+        v.tris(out)
+    }
+}

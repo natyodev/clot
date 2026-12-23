@@ -1,0 +1,64 @@
+/// Watches the messages Windows hands this program's own windows, and answers a right-click or
+/// the Menu key with messages that Blood's window understands. Nothing is seen of other programs.
+namespace clot
+
+priv const WATCH_MESSAGES: i32 = 3
+/// The message is being taken out of the queue, not only looked at.
+priv const TAKEN: u64 = 1
+priv const KEY_DOWN: u64 = 0x100
+priv const MOUSE_MOVE: u32 = 0x200
+priv const RIGHT_DOWN: u64 = 0x204
+priv const RIGHT_DOUBLE: u64 = 0x206
+priv const HOTKEY: u32 = 0x312
+priv const VK_MENU_KEY: u64 = 0x5D
+
+priv shareable extern service WinMessages {
+    @target(os = "windows")
+    @c_symbol("clot_on_message")
+    priv fn on_message_address() -> std.ffi.CFn<u64>;
+    @target(os = "windows")
+    priv fn watch(kind: i32, run: std.ffi.CFn<u64>, module: u64, thread: u32) -> u64 = "SetWindowsHookExW";
+    @target(os = "windows")
+    priv fn pass_on(hook: u64, code: i32, how: u64, message: u64) -> u64 = "CallNextHookEx";
+    @target(os = "windows")
+    priv fn this_thread() -> u32 = "GetCurrentThreadId";
+    @target(os = "windows")
+    priv fn post(window: u64, kind: u32, w: u64, l: u64) -> i32 = "PostMessageW";
+}
+
+pub layer WinRightClicks: RightClicks needs { WinMessages } {
+    fn listen() {
+        if std.os.target() is .Windows {
+            let _ = WinMessages.watch(WATCH_MESSAGES, WinMessages.on_message_address(), 0, WinMessages.this_thread())
+        }
+    }
+}
+
+/// Called by Windows for every message on this thread. `message` is the address of a `MSG`:
+/// the window, the kind of message in the low half of the second word, and its two values.
+@c_fn("clot_on_message")
+pub fn on_message(code: i32, how: u64, message: u64) -> u64 {
+    if std.os.target() is .Windows {
+        provide { WinMessages, std.Unsafe } {
+            if code == 0 && how == TAKEN {
+                let msg = std.ffi.Ptr.from_raw<u64>(message)
+                let window = msg.read_at(0)
+                for (kind, w, l) in answer_to(msg.read_at(1) & 0xFFFF_FFFF, msg.read_at(2), msg.read_at(3)) {
+                    let _ = WinMessages.post(window, kind, w, l)
+                }
+            }
+            WinMessages.pass_on(0, code, how, message)
+        }
+    } else {
+        0
+    }
+}
+
+/// What to send the window after a message of this kind, with its two values `w` and `l`.
+priv fn answer_to(kind: u64, w: u64, l: u64) -> Vec<(u32, u64, u64)> {
+    if kind == RIGHT_DOWN || kind == RIGHT_DOUBLE {
+        return [(HOTKEY, RIGHT_CLICK.to_u64(), 0), (MOUSE_MOVE, 0, l), (HOTKEY, RIGHT_CLICK_END.to_u64(), 0)]
+    }
+    if kind == KEY_DOWN && w == VK_MENU_KEY { return [(HOTKEY, MENU_KEY.to_u64(), 0)] }
+    []
+}

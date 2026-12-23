@@ -9,6 +9,6 @@ Package {
         Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
     ]
     ffi: Ffi {
-        symbols: ["CreateFileW", "GetFileInformationByHandleEx", "GetVolumeInformationByHandleW", "GetDiskFreeSpaceExW", "ReadFile", "GetOverlappedResult", "CreateEventW", "GetLogicalDrives", "GetDriveTypeW", "CloseHandle", "GetLastError"]
+        symbols: ["CreateFileW", "GetFileInformationByHandleEx", "GetVolumeInformationByHandleW", "GetDiskFreeSpaceExW", "ReadFile", "GetOverlappedResult", "CreateEventW", "GetLogicalDrives", "GetDriveTypeW", "CloseHandle", "GetLastError", "clot_on_message", "SetWindowsHookExW", "CallNextHookEx", "GetCurrentThreadId", "PostMessageW", "lstrcpyW", "SHFileOperationW", "SHQueryRecycleBinW", "GetActiveWindow", "GetFinalPathNameByHandleW", "ShellExecuteW", "GetWindowsDirectoryW"]
     }
 }

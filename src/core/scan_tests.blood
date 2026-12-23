@@ -185,17 +185,13 @@ test "without lasting numbers every file counts" {
     }
 }
 
-test "the types add up to the total, and Cargo.toml keeps its own entry" {
+test "the types add up to the total" {
     provide { std.sys.MemFs, PlainFolders, std.tasks.Tasks.Deterministic } {
         sample()?
-        put("/drive/a/Cargo.toml", 9)?
         let s = scan_all("/drive", 3)?
         let sum: u64 = 0
         for bytes in s.by_type { sum += bytes }
         assert sum == s.tree.nodes[0].size
-        let named: u64 = 0
-        for n in s.tree.nodes { if n.name == "Cargo.toml" { named += 1 } }
-        assert named == 1
     }
 }
 

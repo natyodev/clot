@@ -188,23 +188,3 @@ priv fn inside(at: ui.Rect) -> ui.Rect {
     let top = header(at)
     ui.Rect.new(at.x + FRAME, at.y + top, at.w - FRAME * 2.0, at.h - top - FRAME)
 }
-
-/// The type of file that most likely fills a folder, found by always going into the biggest item.
-/// `.None` when that ends at small files of all types.
-pub fn Tree.main_type(t: Tree, folder: u32) -> Option<FileType> {
-    let into = folder
-    loop {
-        let biggest = NONE
-        let at = t.nodes[into.to_u64()].first_child
-        while at != NONE {
-            if biggest == NONE || t.nodes[at.to_u64()].size > t.nodes[biggest.to_u64()].size { biggest = at }
-            at = t.nodes[at.to_u64()].next
-        }
-        if biggest == NONE { return .None }
-        match t.nodes[biggest.to_u64()].kind {
-            .Dir => into = biggest
-            .File => return .Some(file_type(t.nodes[biggest.to_u64()].name))
-            .SmallFiles => return .None
-        }
-    }
-}

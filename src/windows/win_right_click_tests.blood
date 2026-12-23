@@ -1,0 +1,15 @@
+namespace clot
+
+test "a right-click becomes a hotkey, a move to its place and a second hotkey" {
+    let place: u64 = 0x0123_0456
+    for kind in [RIGHT_DOWN, RIGHT_DOUBLE] {
+        assert answer_to(kind, 2, place) == [(HOTKEY, 0x5C01, 0), (MOUSE_MOVE, 0, place), (HOTKEY, 0x5C02, 0)]
+    }
+}
+
+test "the Menu key becomes a hotkey, and nothing else is answered" {
+    assert answer_to(KEY_DOWN, VK_MENU_KEY, 1) == [(HOTKEY, 0x5C03, 0)]
+    assert answer_to(KEY_DOWN, 0x41, 1).len() == 0
+    // The right button let go, the left button, and the pointer moving.
+    for kind in [0x205u64, 0x201, 0x200] { assert answer_to(kind, 0, 5).len() == 0 }
+}

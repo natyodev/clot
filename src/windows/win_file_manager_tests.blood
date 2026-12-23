@@ -1,0 +1,7 @@
+namespace clot
+
+test "paths are quoted for Explorer, and a drive stays bare" {
+    assert folder_words("C:\\My Games\\a, b")? == "\"C:\\My Games\\a, b\""
+    assert folder_words("D:\\")? == "D:\\"
+    assert (try folder_words("C:\\a\" /root,b")) is .Err(_)
+}

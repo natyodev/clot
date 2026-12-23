@@ -90,19 +90,6 @@ test "a deep folder keeps opening while its tiles have room" {
     assert few.len() < 5 && !few[few.len() - 1].open
 }
 
-test "a closed folder takes the type of what fills it" {
-    let t = Tree.new("/drive")
-    let work = t.add_dir(ROOT, "work")
-    let deep = t.add_dir(work, "deep")
-    let _ = t.add_file(deep, "film.mp4", 900_000)
-    let _ = t.add_file(work, "data.zip", 300_000)
-    assert t.main_type(work) == .Some(.Video)
-    let bits = t.add_dir(ROOT, "bits")
-    assert t.main_type(bits) is .None
-    let _ = t.add_small_files(bits, 5_000, 40)
-    assert t.main_type(bits) is .None
-}
-
 test "too many tiles become fewer without moving any" (seed: u64) {
     let t = random_tree(seed)
     let all = tiles(t, ROOT, ui.Rect.new(0.0, 0.0, 900.0, 600.0))
