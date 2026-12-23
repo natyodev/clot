@@ -38,7 +38,7 @@ pub fn QuickScan.step(mut q: QuickScan, ns: u64) -> FastStep needs { Volume, Fol
 /// What has been found so far, and how far the scan is.
 pub fn QuickScan.summary(q: QuickScan) -> Summary {
     if q.table is .Some(f) { return Summary { size: f.size, files: f.files, progress: .Some(f.progress()) } }
-    if q.list is .Some(f) { return Summary { size: f.size(), files: f.files(), progress: .Some(f.progress()) } }
+    if q.list is .Some(f) { return f.summary() }
     Summary {}
 }
 

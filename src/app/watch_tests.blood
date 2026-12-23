@@ -1,7 +1,7 @@
 namespace clot
 
 /// The example drive just after the uninstaller of its one app was started.
-priv fn uninstalling() -> Screen needs { Folders, Volume, FileManager, Uninstaller, Trash, std.sys.Fs, std.sys.Clock, std.sys.Clock.TestControl, std.tasks.Tasks, ui.desktop.Host, ui.desktop.MemoryDesktopCtrl } fails { std.sys.IoError } {
+priv fn uninstalling() -> Screen needs { Folders, Volume, BackScan, FileManager, Uninstaller, Trash, std.sys.Fs, std.sys.Clock, std.sys.Clock.TestControl, std.tasks.Tasks, ui.desktop.Host, ui.desktop.MemoryDesktopCtrl } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all("/keep")?
     std.sys.Fs.write("/keep/film.mp4", [0u8 for _ in 0..300_000])?
     let screen = ask_to_uninstall()?
@@ -10,7 +10,7 @@ priv fn uninstalling() -> Screen needs { Folders, Volume, FileManager, Uninstall
 }
 
 test "an app disappears from the map by itself once its folder is gone" {
-    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash, SomeApps } {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, NoBackScan, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash, SomeApps } {
         std.sys.Clock.Test.set_step(std.time.millis(1))
         let screen = uninstalling()?
         let bin = find(screen.app.s, "/Program Files/Editor/bin")
@@ -32,7 +32,7 @@ test "an app disappears from the map by itself once its folder is gone" {
 }
 
 test "what an uninstaller leaves behind stays on the map, with its real size" {
-    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash, SomeApps } {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, NoBackScan, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash, SomeApps } {
         std.sys.Clock.Test.set_step(std.time.millis(1))
         let screen = uninstalling()?
         std.sys.Fs.remove_tree("/Program Files/Editor/bin")?
@@ -52,7 +52,7 @@ test "what an uninstaller leaves behind stays on the map, with its real size" {
 }
 
 test "a new scan keeps the watch, and has the last word" {
-    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash, SomeApps } {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, NoBackScan, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash, SomeApps } {
         std.sys.Clock.Test.set_step(std.time.millis(1))
         let screen = uninstalling()?
         tell(mut screen.app.s, .Rescan)

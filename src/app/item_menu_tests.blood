@@ -7,16 +7,16 @@ layer NotingFiles: FileManager needs { std.sys.Fs } {
 }
 
 /// A right-click as the system's layer sends it: a key, a move to the place, and a second key.
-fn Screen.right_click(mut screen: Screen, x: f32, y: f32) needs { Folders, Volume, FileManager, Uninstaller, Trash, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ui.desktop.Host } {
+fn Screen.right_click(mut screen: Screen, x: f32, y: f32) needs { Folders, Volume, BackScan, FileManager, Uninstaller, Trash, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ui.desktop.Host } {
     screen.input(.Key { key: click_key(RIGHT_CLICK) })
     screen.input(.Move { x, y })
     screen.input(.Key { key: click_key(RIGHT_CLICK_END) })
 }
 
-fn Screen.press(mut screen: Screen, key: ui.KeyIn) needs { Folders, Volume, FileManager, Uninstaller, Trash, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ui.desktop.Host } { screen.input(.Key { key }) }
+fn Screen.press(mut screen: Screen, key: ui.KeyIn) needs { Folders, Volume, BackScan, FileManager, Uninstaller, Trash, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ui.desktop.Host } { screen.input(.Key { key }) }
 
 /// Presses the row of the open menu that does `action`.
-fn Screen.choose(mut screen: Screen, action: Action) needs { Folders, Volume, FileManager, Uninstaller, Trash, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ui.desktop.Host } {
+fn Screen.choose(mut screen: Screen, action: Action) needs { Folders, Volume, BackScan, FileManager, Uninstaller, Trash, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ui.desktop.Host } {
     let .Some(menu) = screen.app.s.item_menu else { assert false; return }
     let actions = screen.app.s.actions(menu)
     for i in 0..actions.len() {
@@ -28,7 +28,7 @@ fn Screen.choose(mut screen: Screen, action: Action) needs { Folders, Volume, Fi
 priv fn open_id(s: State) -> Option<u32> { if s.item_menu is .Some(menu) { .Some(menu.id) } else { .None } }
 
 test "a right-click opens the menu of the tile under it, even when the pointer had not moved" {
-    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory, NotingFiles, FolderTrash, NoUninstaller } {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, NoBackScan, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory, NotingFiles, FolderTrash, NoUninstaller } {
         make_drive()?
         let screen = Screen.open(scanned("/drive"))
         let (work, zip) = (find(screen.app.s, "/drive/work"), find(screen.app.s, "/drive/work/deep/data.zip"))
@@ -49,7 +49,7 @@ test "a right-click opens the menu of the tile under it, even when the pointer h
 }
 
 test "a right-click beside the map opens nothing, and later moves do not either" {
-    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory, NotingFiles, FolderTrash, NoUninstaller } {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, NoBackScan, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory, NotingFiles, FolderTrash, NoUninstaller } {
         make_drive()?
         let screen = Screen.open(scanned("/drive"))
         screen.right_click(4.0, 4.0)
@@ -59,7 +59,7 @@ test "a right-click beside the map opens nothing, and later moves do not either"
 }
 
 test "rows of the list have the menu too" {
-    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory, NotingFiles, FolderTrash, NoUninstaller } {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, NoBackScan, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory, NotingFiles, FolderTrash, NoUninstaller } {
         make_drive()?
         let screen = Screen.open(scanned("/drive"))
         screen.input(tab(1))
@@ -69,7 +69,7 @@ test "rows of the list have the menu too" {
 }
 
 test "arrow keys and Enter choose from the item menu, and Escape only closes it" {
-    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory, NotingFiles, FolderTrash, NoUninstaller } {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, NoBackScan, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory, NotingFiles, FolderTrash, NoUninstaller } {
         make_drive()?
         let screen = Screen.open(scanned("/drive"))
         let work = find(screen.app.s, "/drive/work")
@@ -96,7 +96,7 @@ test "arrow keys and Enter choose from the item menu, and Escape only closes it"
 }
 
 test "the menu scans, shows and copies" {
-    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory, NotingFiles, FolderTrash, NoUninstaller } {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, NoBackScan, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory, NotingFiles, FolderTrash, NoUninstaller } {
         make_drive()?
         std.sys.Fs.write("/drive/work/note", [1u8])?
         let screen = Screen.open(scanned("/drive"))
@@ -123,7 +123,7 @@ test "the menu scans, shows and copies" {
 }
 
 test "what may not go to the bin is dimmed with a reason, and cannot be chosen" {
-    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory, NotingFiles, FolderTrash, NoUninstaller } {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, NoBackScan, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory, NotingFiles, FolderTrash, NoUninstaller } {
         make_drive()?
         let s = scanned("/drive")
         let work = find(s, "/drive/work")

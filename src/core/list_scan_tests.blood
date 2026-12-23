@@ -2,7 +2,7 @@ namespace clot
 
 /// A main disk in two halves. The system half has `Users` and `System/Volumes/Data` as empty
 /// folders. The second half has `Users` in full, and a folder that is shown nowhere else.
-priv layer TwoHalves: Folders {
+layer TwoHalves: Folders {
     fn list(path: str) -> Listing fails { std.sys.IoError } { fail std.sys.io(.Invalid, path) }
     fn drive(_path: str) -> Drive { Drive { total: 2_000_000, free: 0 } }
     fn drives() -> Vec<str> { ["/"] }

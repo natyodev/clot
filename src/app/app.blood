@@ -75,6 +75,8 @@ pub struct State {
     pub scanning: bool = false
     /// Reads the whole drive at once instead, while that works. Only administrators can on Windows.
     priv fast: Option<QuickScan> = .None
+    /// Whether the drive is being read beside the window instead.
+    priv beside: bool = false
     /// The folder that fills the map.
     pub folder: u32 = ROOT
     pub selected: Option<u32> = .None
@@ -136,7 +138,7 @@ pub fn State.targets(s: State) -> Vec<str> {
     out
 }
 
-pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Folders, Volume, FileManager, Uninstaller, Trash, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ui.desktop.Host } {
+pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Folders, Volume, BackScan, FileManager, Uninstaller, Trash, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ui.desktop.Host } {
     match msg {
         .Home => {
             let path = s.home.clone()
@@ -219,7 +221,7 @@ priv fn current_row(s: State) -> u32 {
 }
 
 /// Starts a scan and remembers its folder for the menu.
-priv fn scan_folder(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) needs { Folders, Volume, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+priv fn scan_folder(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) needs { Folders, Volume, BackScan, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let (run, before) = (s.run, s.recent.clone())
     start(mut s, path, mut cmds)
     if s.run == run { return }
@@ -246,7 +248,7 @@ priv fn State.why_item_stays(s: State, id: u32) -> Option<str> needs { Trash, st
     why_not_bin(t.path(id), t.nodes[id.to_u64()].kind == .Dir, t.nodes[0].name)
 }
 
-priv fn do_action(mut s: State, move menu: ItemMenu, action: Action, mut cmds: ui.Cmds<Msg>) needs { Folders, Volume, FileManager, Uninstaller, Trash, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+priv fn do_action(mut s: State, move menu: ItemMenu, action: Action, mut cmds: ui.Cmds<Msg>) needs { Folders, Volume, BackScan, FileManager, Uninstaller, Trash, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let id = menu.id
     // Small files have no path of their own, so their folder stands in.
     let small = s.scan.tree.nodes[id.to_u64()].kind == .SmallFiles
@@ -372,7 +374,7 @@ priv fn ask_for_folder(mut s: State) -> Option<str> needs { ui.desktop.Host } {
     if paths.len() == 0 { .None } else { .Some(paths[0].clone()) }
 }
 
-priv fn start(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) needs { Folders, Volume, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+priv fn start(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) needs { Folders, Volume, BackScan, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let scan = try { Scan.start(path)? } catch {
         std.sys.IoError { kind, path: at } => {
             s.note = "Cannot scan $at: $kind"
@@ -383,16 +385,19 @@ priv fn start(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) needs { Folders, 
     }
     let now = std.sys.Clock.now()
     if s.fast.take() is .Some(old) { old.close() }
-    let fast = QuickScan.start(scan.tree.nodes[0].name)
+    let beside = BackScan.start(scan.tree.nodes[0].name)
+    let fast: Option<QuickScan> = if beside { .None } else { QuickScan.start(scan.tree.nodes[0].name) }
     let summary = Summary { progress: scan.progress() }
     let watched: Vec<Watched> = []
     while s.watched.try_pop() is .Some(app) { watched.push(move app) }
-    s = State { watched: move watched, watching: s.watching, fast: move fast, summary, home: s.home.clone(), drives: s.drives.clone(), scan: move scan, scanning: true, rev: s.rev + 1, run: s.run + 1, began: now, laid_out: now }
+    s = State { watched: move watched, watching: s.watching, fast: move fast, beside, summary, home: s.home.clone(), drives: s.drives.clone(), scan: move scan, scanning: true, rev: s.rev + 1, run: s.run + 1, began: now, laid_out: now }
     cmds.after(std.time.millis(0), .Step(s.run))
 }
 
-priv fn read_more(mut s: State, mut cmds: ui.Cmds<Msg>) needs { Folders, Volume, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
-    if s.fast.take() is .Some(f) {
+priv fn read_more(mut s: State, mut cmds: ui.Cmds<Msg>) needs { Folders, Volume, BackScan, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    if s.beside {
+        look_beside(mut s)
+    } else if s.fast.take() is .Some(f) {
         read_table(mut s, move f)
     } else {
         let until = std.sys.Clock.now() + STEP_NS
@@ -405,7 +410,7 @@ priv fn read_more(mut s: State, mut cmds: ui.Cmds<Msg>) needs { Folders, Volume,
         s.laid_out = now
         s.rev += 1
     }
-    if s.scanning { cmds.after(std.time.millis(0), .Step(s.run)) }
+    if s.scanning { cmds.after(std.time.millis(if s.beside { BEAT_MS } else { 0 }), .Step(s.run)) }
 }
 
 /// One step of the fast scan. If the drive stops answering, the scan folder by folder takes over.
@@ -415,15 +420,27 @@ priv fn read_table(mut s: State, move f: QuickScan) needs { Folders, Volume, std
             s.summary = f.summary()
             s.fast = .Some(move f)
         }
-        .Done => if f.finish() is .Some(done) {
-            s.scan = move done
-            s.scanning = false
-            // The open menu was about an item of the tree that just went away.
-            s.item_menu = .None
-            sum_up(mut s)
-        }
+        .Done => if f.finish() is .Some(done) { take_scan(mut s, move done) }
         .Failed => f.close()
     }
+}
+
+/// How far the scan beside the window is. If it fails, the scan folder by folder takes over.
+priv fn look_beside(mut s: State) needs { BackScan } {
+    match BackScan.look() {
+        .More(summary) => s.summary = move summary
+        .Done(done) => take_scan(mut s, move done)
+        .Failed => s.beside = false
+    }
+}
+
+/// Shows a whole drive that was read in one go.
+priv fn take_scan(mut s: State, move done: Scan) {
+    s.scan = move done
+    s.scanning = false
+    // The open menu was about an item of the tree that just went away.
+    s.item_menu = .None
+    sum_up(mut s)
 }
 
 priv fn sum_up(mut s: State) {
