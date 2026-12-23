@@ -92,20 +92,32 @@ pub fn Tree.remove(mut t: Tree, id: u32) -> bool {
     true
 }
 
+/// The folder `id` is in, or `.None` for the root.
+pub fn Tree.parent(t: Tree, id: u32) -> Option<u32> {
+    let up = t.nodes[id.to_u64()].parent
+    if up == NONE { .None } else { .Some(up) }
+}
+
+/// The items from the root down to `id`, both included.
+pub fn Tree.chain(t: Tree, id: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let at = id
+    while at != NONE {
+        out.push(at)
+        at = t.nodes[at.to_u64()].parent
+    }
+    out.reverse()
+    out
+}
+
 /// The full path of `id`, with the separator its root uses: only Windows roots lack a leading `/`.
 pub fn Tree.path(t: Tree, id: u32) -> str {
-    let names: Vec<u32> = []
-    let up = id
-    while up != NONE {
-        names.push(up)
-        up = t.nodes[up.to_u64()].parent
-    }
-    names.reverse()
-    let path = t.nodes[names[0].to_u64()].name.clone()
+    let chain = t.chain(id)
+    let path = t.nodes[0].name.clone()
     let slash = if path.starts_with("/") { "/" } else { "\\" }
-    for i in 1..names.len() {
+    for i in 1..chain.len() {
         if !path.ends_with(slash) { path.push(slash) }
-        path.push(t.nodes[names[i].to_u64()].name)
+        path.push(t.nodes[chain[i].to_u64()].name)
     }
     path
 }
