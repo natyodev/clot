@@ -39,7 +39,7 @@ priv fn draw_rows(s: State, area: ui.Rect, about: str, rows: Vec<Row>, mut v: ui
                         if on { fill(mut v, ui.Rect.new(0.0, y, 2.0, ROW - 1.0), rgb(BLOOD_BRIGHT)) }
                     }
                 }
-                v.col_rev("text", (s.run << 28) | area.w.to_u64(), size) { mut v =>
+                v.col_rev("text", (s.rev << 28) | area.w.to_u64(), size) { mut v =>
                     let most = s.scan.tree.nodes[rows[0].id.to_u64()].size
                     for i in 0..rows.len() { paint_row(s.scan.tree, rows[i], i.to_f32() * ROW, area.w - SCROLL, most, mut v) }
                 }
@@ -53,6 +53,8 @@ priv fn rows_input(s: State, rows: Vec<Row>, e: ui.InputEvent) -> ui.Reply<Msg> 
     let at = if e.y < 0.0 { rows.len() } else { (e.y / ROW).to_u64() }
     let under: Option<u32> = if at < rows.len() { .Some(rows[at].id) } else { .None }
     match e.kind {
+        .Down { button: .Right, .. } => right_click(under, e)
+        .Move if s.aiming => right_click(under, e)
         .Move => if under == s.hover { .Pass } else { .Send(.Hover(under)) }
         .Leave => .Send(.Hover(.None))
         .Down { button: .Left, clicks } => {

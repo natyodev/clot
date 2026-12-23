@@ -40,6 +40,17 @@ pub enum Msg {
     Highlight(u32)
     /// Scans what that row of the menu names. The row after the last asks for another folder.
     Scan(u32)
+    /// Whether the next move of the pointer is a right-click.
+    Aim(bool)
+    /// Opens the menu of an item at a place in the window.
+    OpenItem(u32, f32, f32)
+    /// Opens the menu of the selected item, from the keyboard.
+    MenuKey
+    ItemRow(u32)
+    CloseItem
+    /// Does something with the item whose menu is open.
+    Do(Action)
+    HideNotice
 }
 
 pub struct State {
@@ -61,6 +72,12 @@ pub struct State {
     pub selected: Option<u32> = .None
     pub hover: Option<u32> = .None
     pub note: str = ""
+    pub aiming: bool = false
+    pub item_menu: Option<ItemMenu> = .None
+    /// What just happened to an item, until the person has read it.
+    pub notice: str = ""
+    /// Text for the clipboard, which only the window itself can reach.
+    pub to_copy: Option<str> = .None
     /// Goes up whenever the map has to be laid out again.
     pub rev: u64 = 0
     pub run: u64 = 0
@@ -84,6 +101,9 @@ priv const LAYOUT_NS: u64 = 250_000_000
 priv const BEAT_MS: i64 = 33
 priv const ROWS: u64 = 100
 priv const RECENT: u64 = 5
+/// Where the menu opens from the keyboard, which points at no place.
+priv const KEY_MENU_X: f32 = 300.0
+priv const KEY_MENU_Y: f32 = 180.0
 
 /// Whether a folder has been chosen yet.
 pub fn State.has_folder(s: State) -> bool { s.scan.tree.nodes[0].name != "" }
@@ -95,7 +115,7 @@ pub fn State.targets(s: State) -> Vec<str> {
     out
 }
 
-pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Folders, Volume, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ui.desktop.Host } {
+pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Folders, Volume, FileManager, Trash, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ui.desktop.Host } {
     match msg {
         .Home => if s.home != "" {
             let path = s.home.clone()
@@ -145,6 +165,13 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Folde
             s.menu = .None
             scan_folder(mut s, targets[row.to_u64()].clone(), mut cmds)
         }
+        .Aim(on) => s.aiming = on
+        .OpenItem(id, x, y) => open_item_menu(mut s, id, x, y)
+        .MenuKey => if s.selected is .Some(id) { open_item_menu(mut s, id, KEY_MENU_X, KEY_MENU_Y) }
+        .ItemRow(row) => if s.item_menu is .Some(menu) { s.item_menu = .Some(ItemMenu { id: menu.id, x: menu.x, y: menu.y, row, why: menu.why.clone() }) }
+        .CloseItem => s.item_menu = .None
+        .Do(action) => if s.item_menu.take() is .Some(menu) { do_action(mut s, menu.id, action, mut cmds) }
+        .HideNotice => s.notice = ""
     }
     if s.scanning && s.beating != s.run {
         s.beating = s.run
@@ -168,6 +195,35 @@ priv fn scan_folder(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) needs { Fol
     let root = s.scan.tree.nodes[0].name.clone()
     if !s.drives.contains(root) { s.recent.push(root.clone()) }
     for old in before { if old != root && s.recent.len() < RECENT { s.recent.push(old.clone()) } }
+}
+
+priv fn open_item_menu(mut s: State, id: u32, x: f32, y: f32) needs { Trash, std.sys.Fs } {
+    s.aiming = false
+    s.menu = .None
+    s.selected = .Some(id)
+    s.item_menu = .Some(ItemMenu { id, x, y, why: s.why_item_stays(id) ?? "" })
+}
+
+/// Why this item cannot go to the Recycle Bin right now, or `.None` when it can.
+priv fn State.why_item_stays(s: State, id: u32) -> Option<str> needs { Trash, std.sys.Fs } {
+    let t = s.scan.tree
+    if s.scanning { return .Some("Wait until the scan is done.") }
+    if t.nodes[id.to_u64()].kind == .SmallFiles || t.chain(id)[0] != ROOT { return .Some("This is not one item.") }
+    why_not_bin(t.path(id), t.nodes[id.to_u64()].kind == .Dir, t.nodes[0].name)
+}
+
+priv fn do_action(mut s: State, id: u32, action: Action, mut cmds: ui.Cmds<Msg>) needs { Folders, Volume, FileManager, Trash, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    // Small files have no path of their own, so their folder stands in.
+    let small = s.scan.tree.nodes[id.to_u64()].kind == .SmallFiles
+    let path = s.scan.tree.path(if small { s.scan.tree.parent(id) ?? ROOT } else { id })
+    match action {
+        .ZoomIn => go_to(mut s, id)
+        .ScanOnly => scan_folder(mut s, path, mut cmds)
+        .OpenFolder => try { FileManager.open_folder(path)? } catch { NotShown { why } => s.notice = "Could not open $path. $why" }
+        .PointAt => try { FileManager.point_at(path)? } catch { NotShown { why } => s.notice = "Could not show $path. $why" }
+        .CopyPath => s.to_copy = .Some(path)
+        .ToBin => {}
+    }
 }
 
 /// Works out the rows of the open view once per finished scan, because it walks the whole tree.

@@ -19,25 +19,33 @@ priv const NAME_W: f32 = 40.0
 priv const NAME_RUNS: [Drip; 2] = [Drip { x: 7.0, half: 1.5, long: 12.0 }, Drip { x: 14.0, half: 1.25, long: 5.0 }]
 priv const WELCOME_W: f32 = 340.0
 priv const LEGEND_W: f32 = 96.0
+/// The line that says what happened to an item, while there is something to say.
+priv const NOTICE: f32 = 32.0
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     let page = v.style(ui.Style { bg: .Some(rgb(NIGHT)), color: .Some(rgb(INK)) })
     v.stack("root", ui.Box { style: page, ..ui.Box.fill() }) { mut v =>
         v.key(ui.KeyIn.Char { ch: 'o' }, ui.Mods { cmd: true }, .Pick)
         v.key(ui.KeyIn.F { n: 5 }, ui.Mods {}, .Rescan)
-        if s.menu is .None {
+        if s.menu is .None && s.item_menu is .None {
             v.key(ui.KeyIn.Backspace, ui.Mods {}, .Up)
             v.key(ui.KeyIn.Escape, ui.Mods {}, .Clear)
+            v.key(ui.KeyIn.Hotkey { id: RIGHT_CLICK }, ui.Mods {}, .Aim(true))
+            v.key(ui.KeyIn.Hotkey { id: MENU_KEY }, ui.Mods {}, .MenuKey)
+            v.key(ui.KeyIn.F { n: 10 }, ui.Mods { shift: true }, .MenuKey)
         }
+        v.key(ui.KeyIn.Hotkey { id: RIGHT_CLICK_END }, ui.Mods {}, .Aim(false))
         if s.has_folder() {
             v.col("page", ui.Box.fill()) { mut v =>
                 draw_top(s, mut v)
                 draw_band(s, mut v)
                 draw_tabs(s, mut v)
                 draw_view(s, mut v)
+                draw_notice(s, mut v)
                 draw_bottom(s, mut v)
             }
             draw_menu(s, FIELD_X, (TOP + FIELD_H) / 2.0 + 2.0, 360.0, mut v)
+            draw_item_menu(s, mut v)
         } else {
             draw_welcome(s, mut v)
             draw_menu(s, (v.width() - WELCOME_W) / 2.0, welcome_top(v.height()) + 100.0 + FIELD_H + 2.0, WELCOME_W, mut v)
@@ -241,7 +249,7 @@ priv fn draw_legend(mut v: ui.View<Msg>) {
 }
 
 priv fn draw_view(s: State, mut v: ui.View<Msg>) {
-    let area = ui.Rect.new(0.0, 0.0, v.width() - EDGE * 2.0, v.height() - TOP - s.band() - TABS - BOTTOM)
+    let area = ui.Rect.new(0.0, 0.0, v.width() - EDGE * 2.0, v.height() - TOP - s.band() - TABS - BOTTOM - if s.notice == "" { 0.0 } else { NOTICE })
     if area.w < 40.0 || area.h < 40.0 { return }
     v.row("view", ui.Box { h: .Fixed(area.h), pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
         match s.view {
@@ -249,6 +257,16 @@ priv fn draw_view(s: State, mut v: ui.View<Msg>) {
             .Biggest => draw_biggest(s, area, mut v)
             .Types => draw_types(s, area, mut v)
         }
+    }
+}
+
+priv fn draw_notice(s: State, mut v: ui.View<Msg>) {
+    if s.notice == "" { return }
+    v.row("notice", ui.Box { h: .Fixed(NOTICE), align: .Center, gap: 10.0, pad: ui.Insets { left: EDGE, right: EDGE - 6.0 } }) { mut v =>
+        v.rect("mark", ui.Box { w: .Fixed(2.0), h: .Fixed(14.0), style: v.style(ui.Style { bg: .Some(rgb(BLOOD_BRIGHT)) }) })
+        v.text_box("text", ui.tokens.fit(s.notice, ((v.width() - 90.0) / (12.5 * LETTER)).to_u64(), .Middle), .Hug, .Hug, words(mut v, 12.5, ui.FACE_REGULAR, INK))
+        v.space()
+        text_action(mut v, "hide", "OK", .HideNotice)
     }
 }
 

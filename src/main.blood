@@ -6,13 +6,13 @@ const SHOWN: u64 = 20
 
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
     if std.os.target() is .Windows {
-        provide { std.tasks.PoolTasks, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, WinSys, WinFolders, WinDrive, WinVolume, WinMessages, WinRightClicks } { run() }
+        provide { std.tasks.PoolTasks, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, WinSys, WinFolders, WinDrive, WinVolume, WinMessages, WinRightClicks, WinRun, WinFileManager, WinShell, WinTrash } { run() }
     } else {
-        provide { std.tasks.PoolTasks, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, PlainFolders, NoVolume, NativeRightClicks } { run() }
+        provide { std.tasks.PoolTasks, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, PlainFolders, NoVolume, NativeRightClicks, NoFileManager, NoTrash } { run() }
     }
 }
 
-priv fn run() -> u8 needs { Folders, Volume, RightClicks, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks, ui.WindowHost, ui.desktop.Host } {
+priv fn run() -> u8 needs { Folders, Volume, RightClicks, FileManager, Trash, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks, ui.WindowHost, ui.desktop.Host } {
     let args = std.os.args()
     if args.len() > 0 && args[0] == "--list" {
         return print_biggest(if args.len() > 1 { args[1].clone() } else { "." })
@@ -29,7 +29,7 @@ priv fn main_drive() -> str needs { std.sys.Env } {
     }
 }
 
-priv fn open_window(home: str) -> u8 needs { Folders, Volume, RightClicks, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ui.WindowHost, ui.desktop.Host } {
+priv fn open_window(home: str) -> u8 needs { Folders, Volume, RightClicks, FileManager, Trash, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ui.WindowHost, ui.desktop.Host } {
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
     RightClicks.listen()
@@ -42,6 +42,10 @@ priv fn open_window(home: str) -> u8 needs { Folders, Volume, RightClicks, std.s
         if r.has_open_error(ui.app.MAIN) { return 2 }
         if !opened {
             opened = r.send(mut s, ui.app.MAIN, .Home, |mut s, move msg, mut cmds| update(mut s, move msg, mut cmds))
+        }
+        if s.to_copy.take() is .Some(text) && ui.WindowHost.clipboard_write(r.window_handle(ui.app.MAIN), text) == 0 {
+            s.notice = "The path could not be copied. Another program may be using the clipboard."
+            r.invalidate_all()
         }
     }
     0
