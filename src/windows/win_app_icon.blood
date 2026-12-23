@@ -22,7 +22,7 @@ priv shareable extern service WinIcons {
     @target(os = "windows")
     priv fn active_window() -> u64 = "GetActiveWindow";
     @target(os = "windows")
-    priv fn post(window: u64, kind: u32, w: u64, l: u64) -> i32 = "PostMessageW";
+    priv fn send(window: u64, kind: u32, w: u64, l: u64) -> u64 = "SendMessageW";
 }
 
 pub layer WinAppIcon: AppIcon needs { WinIcons } {
@@ -35,7 +35,7 @@ pub layer WinAppIcon: AppIcon needs { WinIcons } {
             // already is that small.
             for (which, side) in [(0u64, WinIcons.measure(SMALL_WIDTH)), (1u64, WinIcons.measure(BIG_WIDTH) * 3 / 4)] {
                 let icon = WinIcons.load(WinIcons.this_program(.None), ICON, IMAGE_ICON, side, side, SHARED)
-                if icon != 0 { let _ = WinIcons.post(window, SET_ICON, which, icon) }
+                if icon != 0 { let _ = WinIcons.send(window, SET_ICON, which, icon) }
             }
         }
         true

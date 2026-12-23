@@ -40,10 +40,11 @@ priv fn open_window(home: str) -> u8 needs { Folders, Volume, RightClicks, AppIc
     let (opened, has_icon) = (false, false)
     while r.next(mut s, |_s, mut sh| sh.window_with(ui.app.MAIN, "Clot", spec), |_id, s, mut v| draw(s, mut v), |mut s, move msg, mut cmds| update(mut s, move msg, mut cmds)) {
         if r.has_open_error(ui.app.MAIN) { return 2 }
+        // Before the scan, whose first step keeps the window busy for a moment.
+        if !has_icon { has_icon = AppIcon.show() }
         if !opened {
             opened = r.send(mut s, ui.app.MAIN, .Home, |mut s, move msg, mut cmds| update(mut s, move msg, mut cmds))
         }
-        if !has_icon { has_icon = AppIcon.show() }
         if s.to_copy.take() is .Some(text) && ui.WindowHost.clipboard_write(r.window_handle(ui.app.MAIN), text) == 0 {
             s.notice = "The path could not be copied. Another program may be using the clipboard."
             r.invalidate_all()
