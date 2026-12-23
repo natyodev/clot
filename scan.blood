@@ -27,6 +27,9 @@ pub fn Scan.start(folder: str) -> Scan needs { std.sys.Fs } fails { std.sys.IoEr
     Scan { tree: Tree.new(root), drive: st.dev, todo: [ROOT] }
 }
 
+/// A scan of nothing, for before a folder is chosen.
+pub fn Scan.none() -> Scan { Scan { tree: Tree.new(""), drive: 0, todo: [] } }
+
 /// Reads up to `batch` items. Answers `false` once there is nothing left to read.
 pub fn Scan.step(mut s: Scan, batch: u64) -> bool needs { Folders, std.sys.Fs } {
     for _ in 0..batch {

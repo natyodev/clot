@@ -1,0 +1,124 @@
+/// What the window shows and how it changes. Drawing is in `view.blood`.
+namespace clot
+
+@derive(Copy, Eq)
+pub enum Msg {
+    /// Scans the main drive, as the window opens.
+    Home
+    Pick
+    Rescan
+    /// Reads a bit more. It names its scan, so one left over from an older scan does nothing.
+    Step(u64)
+    Select(u32)
+    Hover(Option<u32>)
+    /// Zooms into a folder, or into the folder a file is in.
+    Open(u32)
+    Up
+    Clear
+}
+
+pub struct State {
+    /// Scanned when the window opens. Empty starts at the welcome screen instead.
+    pub home: str = ""
+    pub scan: Scan = Scan.none()
+    pub scanning: bool = false
+    /// The folder that fills the map.
+    pub folder: u32 = ROOT
+    pub selected: Option<u32> = .None
+    pub hover: Option<u32> = .None
+    pub note: str = ""
+    /// Goes up whenever the map has to be laid out again.
+    pub rev: u64 = 0
+    pub run: u64 = 0
+    priv laid_out: u64 = 0
+}
+
+priv const BATCH: u64 = 200
+/// How long one step reads before the window gets a turn, and how often the map catches up.
+priv const STEP_NS: u64 = 20_000_000
+priv const LAYOUT_NS: u64 = 250_000_000
+
+/// Whether a folder has been chosen yet.
+pub fn State.has_folder(s: State) -> bool { s.scan.tree.nodes[0].name != "" }
+
+pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Folders, std.sys.Fs, std.sys.Clock, ui.desktop.Host } {
+    match msg {
+        .Home => if s.home != "" {
+            let path = s.home.clone()
+            start(mut s, path, mut cmds)
+        }
+        .Pick => if ask_for_folder(mut s) is .Some(path) { start(mut s, path, mut cmds) }
+        .Rescan => if s.has_folder() {
+            let path = s.scan.tree.nodes[0].name.clone()
+            start(mut s, path, mut cmds)
+        }
+        .Step(run) => if run == s.run && s.scanning { read_more(mut s, mut cmds) }
+        .Select(id) => s.selected = .Some(id)
+        .Hover(id) => s.hover = id
+        .Open(id) => {
+            if s.scan.tree.nodes[id.to_u64()].kind == .Dir {
+                go_to(mut s, id)
+            } else if s.scan.tree.parent(id) is .Some(up) {
+                go_to(mut s, up)
+                s.selected = .Some(id)
+            }
+        }
+        .Up => if s.scan.tree.parent(s.folder) is .Some(up) {
+            let from = s.folder
+            go_to(mut s, up)
+            s.selected = .Some(from)
+        }
+        .Clear => s.selected = .None
+    }
+}
+
+priv fn go_to(mut s: State, folder: u32) {
+    s.folder = folder
+    s.selected = .None
+    s.hover = .None
+    s.rev += 1
+}
+
+priv fn ask_for_folder(mut s: State) -> Option<str> needs { ui.desktop.Host } {
+    let opts = ui.desktop.OpenFileOptions {
+        title: .Some("Choose a folder to scan"), prompt: .Some("Scan"),
+        can_choose_files: false, can_choose_directories: true,
+    }
+    let picked = try { ui.desktop.open_files(opts)? } catch {
+        ui.desktop.Error.Unsupported => {
+            s.note = "This system has no folder picker yet."
+            return .None
+        }
+        ui.desktop.Error.Failed { message } | ui.desktop.Error.InvalidInput { message } | ui.desktop.Error.InvalidUrl { message } => {
+            s.note = "The folder picker did not open: $message"
+            return .None
+        }
+    }
+    let .Some(paths) = picked else { return .None }
+    if paths.len() == 0 { .None } else { .Some(paths[0].clone()) }
+}
+
+priv fn start(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock } {
+    let scan = try { Scan.start(path)? } catch {
+        std.sys.IoError { kind, path: at } => {
+            s.note = "Cannot scan $at: $kind"
+            return
+        }
+    }
+    s = State { home: s.home.clone(), scan: move scan, scanning: true, rev: s.rev + 1, run: s.run + 1, laid_out: std.sys.Clock.now() }
+    cmds.after(std.time.millis(0), .Step(s.run))
+}
+
+priv fn read_more(mut s: State, mut cmds: ui.Cmds<Msg>) needs { Folders, std.sys.Fs, std.sys.Clock } {
+    let from = std.sys.Clock.now()
+    let now = from
+    while s.scanning && now - from < STEP_NS {
+        s.scanning = s.scan.step(BATCH)
+        now = std.sys.Clock.now()
+    }
+    if !s.scanning || now - s.laid_out >= LAYOUT_NS {
+        s.laid_out = now
+        s.rev += 1
+    }
+    if s.scanning { cmds.after(std.time.millis(0), .Step(s.run)) }
+}

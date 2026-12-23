@@ -1,24 +1,56 @@
-/// Prints the biggest folders under a path. The window comes later.
+/// Opens the window. `clot --list FOLDER` prints the biggest folders instead.
 namespace clot
 
-const BATCH: u64 = 1000
+const BATCH_LISTED: u64 = 1000
 const SHOWN: u64 = 20
 
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
     if std.os.target() is .Windows {
-        provide { WinSys, WinFolders } { run() }
+        provide { ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, WinSys, WinFolders } { run() }
     } else {
-        provide { PlainFolders } { run() }
+        provide { ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, PlainFolders } { run() }
     }
 }
 
-priv fn run() -> u8 needs { Folders, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
+priv fn run() -> u8 needs { Folders, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, ui.WindowHost, ui.desktop.Host } {
     let args = std.os.args()
-    let folder = if args.len() > 0 { args[0].clone() } else { "." }
+    if args.len() > 0 && args[0] == "--list" {
+        return print_biggest(if args.len() > 1 { args[1].clone() } else { "." })
+    }
+    open_window(main_drive())
+}
+
+/// The drive Windows itself is on, usually `C:`. Other systems start at the welcome screen.
+priv fn main_drive() -> str needs { std.sys.Env } {
+    if std.os.target() is .Windows {
+        try { "${std.os.env("SystemDrive")?}\\" } catch { NotFound {} => "C:\\" }
+    } else {
+        ""
+    }
+}
+
+priv fn open_window(home: str) -> u8 needs { Folders, std.sys.Fs, std.sys.Clock, ui.WindowHost, ui.desktop.Host } {
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    let s = State { home: home.clone() }
+    let spec = ui.app.WindowSpec {
+        kind: .Standard { initial_size: ui.app.Size.new(1200.0, 760.0), min: .Some(ui.app.Size.new(860.0, 520.0)) }
+    }
+    let opened = false
+    while r.next(mut s, |_s, mut sh| sh.window_with(ui.app.MAIN, "Clot", spec), |_id, s, mut v| draw(s, mut v), |mut s, move msg, mut cmds| update(mut s, move msg, mut cmds)) {
+        if r.has_open_error(ui.app.MAIN) { return 2 }
+        if !opened {
+            opened = r.send(mut s, ui.app.MAIN, .Home, |mut s, move msg, mut cmds| update(mut s, move msg, mut cmds))
+        }
+    }
+    0
+}
+
+priv fn print_biggest(folder: str) -> u8 needs { Folders, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     let started = std.sys.Clock.now()
     try {
         let s = Scan.start(folder)?
-        while s.step(BATCH) {}
+        while s.step(BATCH_LISTED) {}
         let ms = (std.sys.Clock.now() - started) / 1_000_000
         std.sys.Stdio.write_out(report(s, ms))?
         0
@@ -32,7 +64,7 @@ priv fn run() -> u8 needs { Folders, std.sys.Fs, std.sys.Env, std.sys.Stdio, std
 
 pub fn report(s: Scan, ms: u64) -> str {
     let root = s.tree.nodes[0]
-    let out = "${show_size(root.size)} (${root.size} bytes) in ${root.files} files under ${root.name} ($ms ms)\n"
+    let out = "${show_size(root.size)} (${root.size} bytes) in ${show_count(root.files)} files under ${root.name} ($ms ms)\n"
     out.push("Totals are file sizes, not space on disk.\n\n")
     for id in s.tree.biggest_folders(SHOWN) {
         out.push("${show_size(s.tree.nodes[id.to_u64()].size)}\t${s.tree.path(id)}\n")
