@@ -35,6 +35,15 @@ pub shareable service Folders {
     fn drives() -> Vec<str>
     /// How many folders are worth reading at the same time. 0 means as many as the computer can.
     fn at_once() -> u64 { 0 }
+    /// The drives to read together to scan all of `root` from the system's own list of everything
+    /// on them. None when it keeps no such list, or `root` is not a whole drive.
+    fn halves(_root: str) -> Vec<str> { [] }
+    /// Reads the next part of such a list and answers how many items are in it.
+    fn read_list(mut _list: DriveList) -> Option<u64> { .None }
+    /// One item of the list, and its name.
+    fn read_listed(_record: [u8]) -> Option<(Listed, str)> { .None }
+    /// Folders of the second half that show up in the first, with their path in each.
+    fn joined() -> Vec<(str, str)> { [] }
 }
 
 pub layer PlainFolders: Folders needs { std.sys.Fs } {

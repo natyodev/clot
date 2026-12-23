@@ -59,7 +59,7 @@ priv shareable extern service MacSys {
     priv fn mounts(@ptr mut into: [u8], size: i32, how: i32) -> i32 = "getfsstat";
 }
 
-pub layer MacFolders: Folders needs { MacSys, std.os.Libc } {
+pub layer MacFolders: Folders needs { MacSys, MacSearch, std.os.Libc, std.sys.Fs } {
     fn list(path: str) -> Listing fails { std.sys.IoError } {
         if std.os.target() is .MacOs {
             try {
@@ -101,6 +101,19 @@ pub layer MacFolders: Folders needs { MacSys, std.os.Libc } {
 
     /// More threads only wait for each other inside macOS, and take longer than these.
     fn at_once() -> u64 { 4 }
+
+    fn halves(root: str) -> Vec<str> {
+        if root == "/" { return ["/", MAC_DATA] }
+        if mac_drives().contains(root) { [root.clone()] } else { [] }
+    }
+    fn read_list(mut list: DriveList) -> Option<u64> { read_mac_list(mut list) }
+    fn read_listed(record: [u8]) -> Option<(Listed, str)> { read_mac_listed(record) }
+    fn joined() -> Vec<(str, str)> {
+        try { read_joins(std.sys.Fs.read_text(MAC_JOINS)?) } catch {
+            std.sys.IoError { .. } => []
+            std.Malformed { .. } => []
+        }
+    }
 }
 
 /// The main drive, and every other one that is on the desktop.

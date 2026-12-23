@@ -72,3 +72,22 @@ test "only drives on the desktop are offered" {
     put_le(mut one, AT_MOUNT_FLAGS, (MOUNT_LOCAL | MOUNT_HIDDEN).to_u64(), 4)
     assert shown_mount(one.view_of()) is .None
 }
+
+test "an item of the drive's own list has its folder, and only files a size" {
+    // Copied from macOS: a file of 4096 bytes and a folder.
+    let file: Vec<u8> = Vec.filled(60, 0u8)
+    for (at, value, width) in [(0u64, 60u64, 4u64), (4, 0x2C, 4), (8, 11, 4), (12, 1, 4), (20, 0x0FFF_FFFF_0007_8B59, 8), (28, 0x0FFF_FFFF_0007_8B52, 8), (36, 1, 4), (40, 4096, 8), (48, 0x632E_6564, 4), (52, 0x622E_7461, 4), (56, 0x6E69, 4)] { put_le(mut file, at, value, width) }
+    let (item, name) = read_mac_listed(file.view_of()) ?? { return assert false }
+    assert name == "de.cat.bin"
+    assert item.kind == .File && item.size == 4096 && !item.several
+    assert item.id == 0x0FFF_FFFF_0007_8B59 && item.parent == 0x0FFF_FFFF_0007_8B52
+    let folder: Vec<u8> = Vec.filled(48, 0u8)
+    for (at, value, width) in [(0u64, 48u64, 4u64), (4, 0x20, 4), (8, 10, 4), (12, 2, 4), (20, 18, 8), (28, 2, 8), (36, 0x666F_6E2E, 4), (40, 0x6F6C_6C6F, 4), (44, 0x77, 4)] { put_le(mut folder, at, value, width) }
+    let (dir, dir_name) = read_mac_listed(folder.view_of()) ?? { return assert false }
+    assert dir_name == ".nofollow" && dir.kind == .Dir && dir.parent == TOP_ID
+    assert read_mac_listed(file.view_of()[0..40]) is .None
+}
+
+test "the halves of the main disk are joined where macOS says" {
+    assert read_joins("/Users\tUsers\n/usr/local\tusr/local\n\nodd line\n") == [("/Users", "Users"), ("/usr/local", "usr/local")]
+}

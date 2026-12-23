@@ -1,0 +1,72 @@
+/// A scan of a whole drive without opening its folders, in the way this system allows: its file
+/// table on Windows, the system's own list on a Mac.
+namespace clot
+
+pub struct QuickScan {
+    priv table: Option<FastScan> = .None
+    priv list: Option<ListScan> = .None
+}
+
+/// `.None` when `root` cannot be read this way, so the caller can scan folder by folder instead.
+pub fn QuickScan.start(root: str) -> Option<QuickScan> needs { Volume, Folders } {
+    let table = FastScan.start(root)
+    if table is .Some(_) { return .Some(QuickScan { table: move table }) }
+    let list = ListScan.start(root)
+    if list is .Some(_) { return .Some(QuickScan { list: move list }) }
+    .None
+}
+
+/// How long one step is best. A file table is read on many threads, which wait for each other at
+/// the end of every step. A list is not, so it can give the window a turn for every frame.
+pub fn QuickScan.turn(q: QuickScan) -> u64 { if q.list is .Some(_) { 10_000_000 } else { 60_000_000 } }
+
+/// Reads on for about `ns`.
+pub fn QuickScan.step(mut q: QuickScan, ns: u64) -> FastStep needs { Volume, Folders, std.sys.Clock, std.tasks.Tasks } {
+    if q.table.take() is .Some(f) {
+        let step = f.step(ns)
+        q.table = .Some(move f)
+        return step
+    }
+    if q.list.take() is .Some(f) {
+        let step = f.step(ns)
+        q.list = .Some(move f)
+        return step
+    }
+    .Failed
+}
+
+/// What has been found so far, and how far the scan is.
+pub fn QuickScan.summary(q: QuickScan) -> Summary {
+    if q.table is .Some(f) { return Summary { size: f.size, files: f.files, progress: .Some(f.progress()) } }
+    if q.list is .Some(f) { return Summary { size: f.size(), files: f.files(), progress: .Some(f.progress()) } }
+    Summary {}
+}
+
+/// Puts the folder tree together, once every step is done.
+pub fn QuickScan.finish(move q: QuickScan) -> Option<Scan> needs { Volume, Folders } {
+    let QuickScan { table, list } = q
+    if table is .Some(f) { return f.finish() }
+    if list is .Some(f) { return .Some(f.finish()) }
+    .None
+}
+
+pub fn QuickScan.close(move q: QuickScan) needs { Volume } {
+    let QuickScan { table, .. } = q
+    if table is .Some(f) { f.close() }
+}
+
+/// Scans a whole drive in one go. `.None` when it cannot be read this way.
+pub fn Scan.of_drive(root: str) -> Option<Scan> needs { Volume, Folders, std.sys.Clock, std.tasks.Tasks } {
+    let f = QuickScan.start(root) ?? { return .None }
+    while true {
+        match f.step(1_000_000_000) {
+            .More => {}
+            .Done => return f.finish()
+            .Failed => {
+                f.close()
+                return .None
+            }
+        }
+    }
+    .None
+}

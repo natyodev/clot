@@ -1,0 +1,108 @@
+/// The list macOS keeps of everything on a drive, read through `searchfs` by looking for
+/// everything that was ever changed. It takes no opening of folders, so it is far faster than going through them.
+namespace clot
+
+/// How much of the list to ask for at once: a few thousandths of a second's worth.
+priv const LIST_PART: u64 = 65_536
+/// Sizes of a `struct searchstate`, and of a `struct fssearchblock` in words.
+priv const LIST_STATE: u64 = 556
+priv const BLOCK_WORDS: u64 = 13
+priv const FROM_THE_START: u32 = 0x1
+priv const FILES_AND_FOLDERS: u32 = 0x4 | 0x8
+/// When an item last changed in any way. Only the system sets this, unlike the date people see,
+/// which can be from before anything the search can ask for.
+priv const CHANGED: u64 = 0x800
+/// Seconds since 1970: the year 2255.
+priv const FAR_AHEAD: u64 = 9_000_000_000
+/// How long one call may take, in millionths of a second.
+priv const MOST_MICROS: u64 = 20_000
+/// There is more to read.
+priv const NOT_ALL_YET: i32 = 35
+priv const PARENT_ID: u32 = 0x0400_0000
+
+/// Offsets inside one record. Only files have the last two.
+priv const LISTED_NAME: u64 = 4
+priv const LISTED_KIND: u64 = 12
+priv const LISTED_ID: u64 = 20
+priv const LISTED_PARENT: u64 = 28
+priv const LISTED_NAMES: u64 = 36
+priv const LISTED_SIZE: u64 = 40
+
+/// The main disk is two drives: the system, and everything people add, shown as one.
+priv const MAC_JOINS: str = "/usr/share/firmlinks"
+
+priv shareable extern service MacSearch {
+    @target(os = "macos")
+    priv fn search(@ptr path: [u8], @ptr mut block: [u64], @ptr mut count: [u64], script: u32, how: u32, @ptr mut state: [u8]) -> i32 fails { std.os.Errno } = "searchfs";
+    /// Sets nothing, and answers the address of `of`, which is how Blood gets to know where it is.
+    @target(os = "macos")
+    priv fn address(@ptr mut of: [u8], value: i32, count: u64) -> u64 = "memset";
+    @target(os = "macos")
+    priv fn address_of_words(@ptr mut of: [u64], value: i32, count: u64) -> u64 = "memset";
+}
+
+priv fn read_mac_list(mut l: DriveList) -> Option<u64> needs { MacSearch } {
+    if std.os.target() is .MacOs {
+        if l.done { return .Some(0) }
+        if !l.started {
+            l.buf = Vec.filled(LIST_PART, 0u8)
+            l.state = Vec.filled(LIST_STATE, 0u8)
+        }
+        // Everything the system looks at is in this one list, so that it stays put during the call.
+        let block: Vec<u64> = Vec.filled(BLOCK_WORDS + 9, 0u64)
+        let here = MacSearch.address_of_words(mut block.slice_mut(0, BLOCK_WORDS + 9), 0, 0)
+        let (answer, from, to) = (BLOCK_WORDS, BLOCK_WORDS + 3, BLOCK_WORDS + 6)
+        // What to answer: a `struct attrlist`.
+        block[answer] = 5 | (NAME | KIND | FLAGS | FILE_ID | PARENT_ID).to_u64() << 32
+        block[answer + 2] = (LINK_COUNT | ALLOC_SIZE).to_u64()
+        // From when to when: the length of this, 20 bytes, then the seconds, a half in each word.
+        block[from] = 20
+        block[to] = 20 | (FAR_AHEAD & 0xFFFF_FFFF) << 32
+        block[to + 1] = FAR_AHEAD >> 32
+        for (at, value) in [
+            (0u64, here + answer * 8), (1, MacSearch.address(mut l.buf.slice_mut(0, LIST_PART), 0, 0)), (2, LIST_PART), (3, LIST_PART)
+            (5, MOST_MICROS), (6, here + from * 8), (7, 20), (8, here + to * 8), (9, 20)
+            // What to look at, as another `struct attrlist`.
+            (10, 5 | CHANGED << 32)
+        ] { block[at] = value }
+        let count: Vec<u64> = [0]
+        let how = FILES_AND_FOLDERS | if l.started { 0 } else { FROM_THE_START }
+        try {
+            let _ = MacSearch.search(zero_ended(l.drive).view_of(), mut block.slice_mut(0, BLOCK_WORDS + 9), mut count.slice_mut(0, 1), 0, how, mut l.state.slice_mut(0, LIST_STATE))?
+            l.done = true
+        } catch {
+            std.os.Errno { code } => if code != NOT_ALL_YET { return .None }
+        }
+        l.started = true
+        .Some(count[0])
+    } else {
+        .None
+    }
+}
+
+priv fn read_mac_listed(r: [u8]) -> Option<(Listed, str)> {
+    if r.len < LISTED_NAMES { return .None }
+    let kind: std.sys.FileKind = match std.bytes.load_u32_le(r, LISTED_KIND) {
+        KIND_FILE => .File
+        KIND_DIR => .Dir
+        KIND_LINK => .Symlink
+        _ => .Other
+    }
+    if kind == .File && r.len < LISTED_SIZE + 8 { return .None }
+    let from = LISTED_NAME + std.bytes.load_u32_le(r, LISTED_NAME).to_u64()
+    let long = std.bytes.load_u32_le(r, LISTED_NAME + 4).to_u64()
+    if from + long > r.len { return .None }
+    let name = text_until_zero(r[from..from + long]) ?? { return .None }
+    let (size, several) = if kind == .File { (std.bytes.load_u64_le(r, LISTED_SIZE), std.bytes.load_u32_le(r, LISTED_NAMES) > 1) } else { (0u64, false) }
+    .Some((Listed { kind, id: std.bytes.load_u64_le(r, LISTED_ID), parent: std.bytes.load_u64_le(r, LISTED_PARENT), size, several }, name))
+}
+
+/// Reads lines like `/Users<tab>Users`.
+priv fn read_joins(text: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for line in std.text.lines(text) {
+        let parts = std.text.split(line, "\t")
+        if parts.len() == 2 { out.push((parts[0].clone(), parts[1].clone())) }
+    }
+    out
+}

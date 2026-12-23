@@ -1,0 +1,80 @@
+namespace clot
+
+/// A main disk in two halves. The system half has `Users` and `System/Volumes/Data` as empty
+/// folders. The second half has `Users` in full, and a folder that is shown nowhere else.
+priv layer TwoHalves: Folders {
+    fn list(path: str) -> Listing fails { std.sys.IoError } { fail std.sys.io(.Invalid, path) }
+    fn drive(_path: str) -> Drive { Drive { total: 2_000_000, free: 0 } }
+    fn drives() -> Vec<str> { ["/"] }
+    fn halves(_root: str) -> Vec<str> { ["/", MAC_DATA] }
+    fn joined() -> Vec<(str, str)> { [("/Users", "Users"), ("/Not/There", "Users/me"), ("/Users", "nothing")] }
+    /// Two parts of made-up records: the length, then the number of the item.
+    fn read_list(mut list: DriveList) -> Option<u64> {
+        let from: u64 = if list.started { 5 } else { 0 }
+        list.done = list.started
+        list.started = true
+        list.buf = []
+        for i in from..from + 5 {
+            let half: u8 = if list.drive == "/" { 0 } else { 10 }
+            for b in [6u8, 0, 0, 0, half, i.to_u8()] { list.buf.push(b) }
+        }
+        .Some(5)
+    }
+    fn read_listed(record: [u8]) -> Option<(Listed, str)> {
+        let (kind, id, parent, size, name): (std.sys.FileKind, u64, u64, u64, str) = match record[4] + record[5] {
+            // Inside things come before what they are in.
+            0 => (.Dir, 23, 22, 0, "Data")
+            1 => (.File, 30, 21, 100, "kernel")
+            2 => (.Dir, 22, 21, 0, "Volumes")
+            3 => (.Dir, 21, 2, 0, "System")
+            4 => (.Dir, 20, 2, 0, "Users")
+            5 => (.Symlink, 31, 2, 0, "etc")
+            10 => (.File, 40, 12, 1_000_000, "film.mov")
+            11 => (.File, 41, 12, 7, "a.txt")
+            12 => (.File, 42, 12, 8, "b.txt")
+            13 => (.Dir, 12, 11, 0, "me")
+            14 => (.Dir, 11, 2, 0, "Users")
+            15 => (.Dir, 13, 2, 0, "only here")
+            16 => (.File, 43, 13, 9, "index")
+            18 => (.File, 45, 13, 3000, "one name")
+            19 => (.File, 45, 12, 3000, "another name")
+            // Its folder is never listed, as when someone may not see it.
+            17 => (.File, 44, 99, 5, "lost")
+            _ => return .None
+        }
+        .Some((Listed { kind, id, parent, size, several: id == 45 }, name))
+    }
+}
+
+test "the system's own list becomes one tree, whatever its order" {
+    provide { TwoHalves, NoVolume, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic } {
+        let s = Scan.of_drive("/") ?? { return assert false }
+        let t = s.tree
+        let me = t.find_folder("/Users/me") ?? { return assert false }
+        assert t.nodes[me.to_u64()].size == 1_000_015
+        assert t.nodes[me.to_u64()].files == 3
+        assert t.children(me).len() == 2
+        assert t.find_folder("/System/Volumes/Data/Users") is .None
+        let only = t.find_folder("/System/Volumes/Data/only here") ?? { return assert false }
+        assert t.nodes[only.to_u64()].size == 3009
+        assert t.nodes[0].size == 1_003_124
+        assert t.nodes[0].files == 6
+        assert s.links == 1
+        assert s.repeats == 1
+    }
+}
+
+test "a scan of the list says how far it is" {
+    provide { TwoHalves, NoVolume, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic } {
+        let f = QuickScan.start("/") ?? { return assert false }
+        assert f.summary().files == 4
+        while f.step(0) == .More {}
+        assert f.summary().files == 7
+        assert f.summary().size == 1_003_129
+        f.close()
+    }
+}
+
+test "without a list the scan goes folder by folder" {
+    provide { std.sys.MemFs, PlainFolders, NoVolume } { assert QuickScan.start("/") is .None }
+}

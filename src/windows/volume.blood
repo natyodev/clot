@@ -133,22 +133,6 @@ pub fn FastScan.finish(move f: FastScan) -> Option<Scan> needs { Volume, Folders
     build(root, batches, records)
 }
 
-/// Scans a whole drive in one go. `.None` when it cannot be read this way.
-pub fn Scan.of_drive(root: str) -> Option<Scan> needs { Volume, Folders, std.sys.Clock, std.tasks.Tasks } {
-    let f = FastScan.start(root) ?? { return .None }
-    while true {
-        match f.step(1_000_000_000) {
-            .More => {}
-            .Done => return f.finish()
-            .Failed => {
-                f.close()
-                return .None
-            }
-        }
-    }
-    .None
-}
-
 /// Finds every part of the table, and which of its records are in use.
 priv fn find_table(mut r: Reader) -> Option<(Layout, Table)> needs { Volume } {
     if !r.read(0, ROUND) { return .None }

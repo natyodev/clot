@@ -24,8 +24,7 @@ On Windows, link that build with `/subsystem:windows /entry:mainCRTStartup`, or 
 - `src/app/` is the window, also shared by every system.
 - `assets/clot.ico` is the icon. On Windows it has to be linked in as icon number 1.
 - `src/windows/` is only for Windows: listing folders quickly, reading an NTFS drive's file table, right-clicks, File Explorer, the Recycle Bin and uninstallers.
-
-Code that only a Mac needs will go in `src/mac/`. There is none yet.
+- `src/mac/` is only for Macs: listing folders quickly, and reading the list macOS keeps of everything on a drive.
 
 Tests sit beside the code they test, in files ending in `_tests.blood`.
 

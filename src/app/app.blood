@@ -73,8 +73,8 @@ pub struct State {
     pub menu: Option<u32> = .None
     pub scan: Scan = Scan.unread("", Drive {})
     pub scanning: bool = false
-    /// Reads the drive's file table instead, while that works. Only administrators can on Windows.
-    priv fast: Option<FastScan> = .None
+    /// Reads the whole drive at once instead, while that works. Only administrators can on Windows.
+    priv fast: Option<QuickScan> = .None
     /// The folder that fills the map.
     pub folder: u32 = ROOT
     pub selected: Option<u32> = .None
@@ -112,8 +112,6 @@ pub struct State {
 priv const BATCH: u64 = 1024
 /// How long one step reads before the window gets a turn, and how often the map catches up.
 priv const STEP_NS: u64 = 20_000_000
-/// Longer, because the threads wait for each other at the end of every step.
-priv const FAST_STEP_NS: u64 = 60_000_000
 priv const LAYOUT_NS: u64 = 250_000_000
 priv const BEAT_MS: i64 = 33
 priv const ROWS: u64 = 100
@@ -379,7 +377,7 @@ priv fn start(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) needs { Folders, 
     }
     let now = std.sys.Clock.now()
     if s.fast.take() is .Some(old) { old.close() }
-    let fast = FastScan.start(scan.tree.nodes[0].name)
+    let fast = QuickScan.start(scan.tree.nodes[0].name)
     let summary = Summary { progress: scan.progress() }
     let watched: Vec<Watched> = []
     while s.watched.try_pop() is .Some(app) { watched.push(move app) }
@@ -405,10 +403,10 @@ priv fn read_more(mut s: State, mut cmds: ui.Cmds<Msg>) needs { Folders, Volume,
 }
 
 /// One step of the fast scan. If the drive stops answering, the scan folder by folder takes over.
-priv fn read_table(mut s: State, move f: FastScan) needs { Folders, Volume, std.sys.Clock, std.tasks.Tasks } {
-    match f.step(FAST_STEP_NS) {
+priv fn read_table(mut s: State, move f: QuickScan) needs { Folders, Volume, std.sys.Clock, std.tasks.Tasks } {
+    match f.step(f.turn()) {
         .More => {
-            s.summary = Summary { size: f.size, files: f.files, progress: .Some(f.progress()) }
+            s.summary = f.summary()
             s.fast = .Some(move f)
         }
         .Done => if f.finish() is .Some(done) {
