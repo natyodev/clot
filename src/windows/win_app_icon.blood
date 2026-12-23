@@ -1,0 +1,42 @@
+/// Blood's window on Windows names no icon, so it would get a plain one. This gives it the icon
+/// that is built into the exe, from `assets/clot.ico`.
+namespace clot
+
+/// The number of the icon inside the exe.
+priv const ICON: u64 = 1
+priv const IMAGE_ICON: u32 = 1
+/// Windows keeps the picture and cleans it up.
+priv const SHARED: u32 = 0x8000
+priv const SET_ICON: u32 = 0x80
+/// The width of the icon in the title bar, and of the one in the taskbar.
+priv const SMALL_WIDTH: i32 = 49
+priv const BIG_WIDTH: i32 = 11
+
+priv shareable extern service WinIcons {
+    @target(os = "windows")
+    priv fn this_program(name: Option<WinPtr>) -> u64 = "GetModuleHandleW";
+    @target(os = "windows")
+    priv fn measure(what: i32) -> i32 = "GetSystemMetrics";
+    @target(os = "windows")
+    priv fn load(program: u64, name: u64, kind: u32, w: i32, h: i32, how: u32) -> u64 = "LoadImageW";
+    @target(os = "windows")
+    priv fn active_window() -> u64 = "GetActiveWindow";
+    @target(os = "windows")
+    priv fn post(window: u64, kind: u32, w: u64, l: u64) -> i32 = "PostMessageW";
+}
+
+pub layer WinAppIcon: AppIcon needs { WinIcons } {
+    fn show() -> bool {
+        if std.os.target() is .Windows {
+            let window = WinIcons.active_window()
+            if window == 0 { return false }
+            // The message says which of the two it brings: 0 for the small one, 1 for the big one.
+            for (which, width) in [(0u64, SMALL_WIDTH), (1u64, BIG_WIDTH)] {
+                let side = WinIcons.measure(width)
+                let icon = WinIcons.load(WinIcons.this_program(.None), ICON, IMAGE_ICON, side, side, SHARED)
+                if icon != 0 { let _ = WinIcons.post(window, SET_ICON, which, icon) }
+            }
+        }
+        true
+    }
+}

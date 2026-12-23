@@ -22,6 +22,7 @@ On Windows, link that build with `/subsystem:windows /entry:mainCRTStartup`, or 
 - `src/main.blood` starts Clot: it opens the window or runs `--list`.
 - `src/core/` is shared by every system: scanning, the folder tree, the biggest apps and folders, file types and sizes, and what may go to the Recycle Bin.
 - `src/app/` is the window, also shared by every system.
+- `assets/clot.ico` is the icon. On Windows it has to be linked in as icon number 1.
 - `src/windows/` is only for Windows: listing folders quickly, reading an NTFS drive's file table, right-clicks, File Explorer and the Recycle Bin.
 
 Code that only a Mac needs will go in `src/mac/`. There is none yet.

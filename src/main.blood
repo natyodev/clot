@@ -6,13 +6,13 @@ const SHOWN: u64 = 20
 
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
     if std.os.target() is .Windows {
-        provide { std.tasks.PoolTasks, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, WinSys, WinFolders, WinDrive, WinVolume, WinMessages, WinRightClicks, WinRun, WinFileManager, WinShell, WinTrash } { run() }
+        provide { std.tasks.PoolTasks, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, WinSys, WinFolders, WinDrive, WinVolume, WinMessages, WinRightClicks, WinRun, WinFileManager, WinShell, WinTrash, WinIcons, WinAppIcon } { run() }
     } else {
-        provide { std.tasks.PoolTasks, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, PlainFolders, NoVolume, NativeRightClicks, NoFileManager, NoTrash } { run() }
+        provide { std.tasks.PoolTasks, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, PlainFolders, NoVolume, NativeRightClicks, NoFileManager, NoTrash, NativeAppIcon } { run() }
     }
 }
 
-priv fn run() -> u8 needs { Folders, Volume, RightClicks, FileManager, Trash, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks, ui.WindowHost, ui.desktop.Host } {
+priv fn run() -> u8 needs { Folders, Volume, RightClicks, AppIcon, FileManager, Trash, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks, ui.WindowHost, ui.desktop.Host } {
     let args = std.os.args()
     if args.len() > 0 && args[0] == "--list" {
         return print_biggest(if args.len() > 1 { args[1].clone() } else { "." })
@@ -29,7 +29,7 @@ priv fn main_drive() -> str needs { std.sys.Env } {
     }
 }
 
-priv fn open_window(home: str) -> u8 needs { Folders, Volume, RightClicks, FileManager, Trash, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ui.WindowHost, ui.desktop.Host } {
+priv fn open_window(home: str) -> u8 needs { Folders, Volume, RightClicks, AppIcon, FileManager, Trash, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ui.WindowHost, ui.desktop.Host } {
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
     RightClicks.listen()
@@ -37,12 +37,13 @@ priv fn open_window(home: str) -> u8 needs { Folders, Volume, RightClicks, FileM
     let spec = ui.app.WindowSpec {
         kind: .Standard { initial_size: ui.app.Size.new(1200.0, 760.0), min: .Some(ui.app.Size.new(860.0, 520.0)) }
     }
-    let opened = false
+    let (opened, has_icon) = (false, false)
     while r.next(mut s, |_s, mut sh| sh.window_with(ui.app.MAIN, "Clot", spec), |_id, s, mut v| draw(s, mut v), |mut s, move msg, mut cmds| update(mut s, move msg, mut cmds)) {
         if r.has_open_error(ui.app.MAIN) { return 2 }
         if !opened {
             opened = r.send(mut s, ui.app.MAIN, .Home, |mut s, move msg, mut cmds| update(mut s, move msg, mut cmds))
         }
+        if !has_icon { has_icon = AppIcon.show() }
         if s.to_copy.take() is .Some(text) && ui.WindowHost.clipboard_write(r.window_handle(ui.app.MAIN), text) == 0 {
             s.notice = "The path could not be copied. Another program may be using the clipboard."
             r.invalidate_all()

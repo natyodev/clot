@@ -1,0 +1,12 @@
+/// Clot's icon in the title bar and the taskbar.
+namespace clot
+
+pub shareable service AppIcon {
+    /// Puts the icon on this program's window. `false` while there is no window to put it on yet.
+    fn show() -> bool
+}
+
+/// For systems that take the icon from the app itself.
+pub layer NativeAppIcon: AppIcon {
+    fn show() -> bool { true }
+}
