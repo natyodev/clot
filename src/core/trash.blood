@@ -1,0 +1,57 @@
+/// Moves one item to the Recycle Bin. This is the only way Clot changes anything on a drive.
+/// It never deletes: when the move fails, the item stays where it is and the error is shown.
+namespace clot
+
+/// Why an item was not moved.
+pub struct NotMoved { pub why: str }
+
+@derive(Copy, Eq)
+pub enum Fate {
+    InBin
+    /// It is gone, but the bin did not get fuller. Windows asks before it does that to big items.
+    NotInBin
+}
+
+pub shareable service Trash {
+    /// Why this system can move nothing at `path` to a bin, or `.None` when it can.
+    fn why_unable(path: str) -> Option<str>
+    /// Where `path` leads, with links followed and short names written out.
+    fn real_path(path: str) -> str fails { NotMoved }
+    /// The folders this computer cannot do without.
+    fn keep() -> Keep
+    /// Hands `path` to the system's bin. Only `move_to_bin` calls this, after every check.
+    fn move_in(path: str) -> Fate fails { NotMoved }
+}
+
+/// Why the item at `path` must stay, or `.None`. `folder` is what the scan found there, and
+/// `scanned` the folder that was scanned. Looks at the drive again every time.
+pub fn why_not_bin(path: str, folder: bool, scanned: str) -> Option<str> needs { Trash, std.sys.Fs } {
+    if Trash.why_unable(path) is .Some(why) { return .Some(why) }
+    let real = try { Trash.real_path(path)? } catch { NotMoved { why } => return .Some(why) }
+    if why_refused(path, real, scanned, Trash.keep()) is .Some(why) { return .Some(why) }
+    // This looks at a link itself, never at what it leads to.
+    let kind = try { std.sys.Fs.stat(path)?.kind } catch { std.sys.IoError { .. } => return .Some("It is not there any more, or cannot be read.") }
+    let same = match kind {
+        .Dir => folder
+        .File => !folder
+        .Symlink | .Other => false
+    }
+    if same { .None } else { .Some("It is something else now. Scan again.") }
+}
+
+/// Checks everything once more, moves the item, and makes sure it is gone from where it was.
+pub fn move_to_bin(path: str, folder: bool, scanned: str) -> Fate needs { Trash, std.sys.Fs } fails { NotMoved } {
+    if why_not_bin(path, folder, scanned) is .Some(why) { fail NotMoved { why } }
+    let fate = Trash.move_in(path)?
+    let still_there = try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => true }
+    if still_there { fail NotMoved { why: "It is still there. Something may be using it." } }
+    fate
+}
+
+/// For systems whose bin Clot cannot use yet.
+pub layer NoTrash: Trash {
+    fn why_unable(_path: str) -> Option<str> { .Some("Not available on this system yet.") }
+    fn real_path(_path: str) -> str fails { NotMoved } { fail NotMoved { why: "Not available on this system yet." } }
+    fn keep() -> Keep { Keep {} }
+    fn move_in(_path: str) -> Fate fails { NotMoved } { fail NotMoved { why: "Not available on this system yet." } }
+}
