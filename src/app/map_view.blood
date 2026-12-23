@@ -8,6 +8,10 @@ priv const MOST_NAMES: f32 = 1500.0
 /// Two triangles each, which leaves enough for the blood that moves while a scan runs.
 priv const MOST_SHADED: u64 = 1200
 priv const LEAST_SHADED: f32 = 8.0
+/// Blood cells, only in tiles with room for them. Each is a rectangle, so they are few.
+priv const MOST_CELLS: u64 = 260
+priv const CELLS_W: f32 = 84.0
+priv const CELLS_H: f32 = 60.0
 
 pub fn draw_map(s: State, area: ui.Rect, mut v: ui.View<Msg>) {
     let size = ui.Box { w: .Fixed(area.w), h: .Fixed(area.h) }
@@ -19,6 +23,7 @@ pub fn draw_map(s: State, area: ui.Rect, mut v: ui.View<Msg>) {
             for tile in all { fill(mut v, drawn_at(tile), fill_of(s.scan.tree, s.folder, tile)) }
             shade(s.scan.tree, s.folder, all, mut v)
         }
+        v.col_rev("cells", rev, size) { mut v => draw_cells(s.scan.tree, s.folder, fewest_tiles(tiles(s.scan.tree, s.folder, area), MOST_TILES), mut v) }
         // On their own, because the blended colors cover any text beside them.
         v.col_rev("names", rev, size) { mut v =>
             for tile in fewest_tiles(tiles(s.scan.tree, s.folder, area), MOST_TILES) { name_tile(s.scan.tree, tile, area.w * area.h / MOST_NAMES, mut v) }
@@ -70,6 +75,37 @@ priv fn shade(t: Tree, folder: u32, all: Vec<Tile>, mut v: ui.View<Msg>) {
         push_blend(mut out, drawn_at(tile), ui.Color.mix_srgb(color, rgb(0xff5a5a), 0.16), color, ui.Color.mix_srgb(color, rgb(0x000000), 0.30))
     }
     v.tris(out)
+}
+
+/// Faint blood cells caught in the big clots. They stay where they are, so nothing has to be
+/// drawn again, and out of the corner with the name.
+priv fn draw_cells(t: Tree, folder: u32, all: Vec<Tile>, mut v: ui.View<Msg>) {
+    let left = MOST_CELLS
+    for tile in all {
+        let at = drawn_at(tile)
+        if tile.open || at.w < CELLS_W || at.h < CELLS_H || t.nodes[tile.id.to_u64()].kind == .SmallFiles { continue }
+        let color = fill_of(t, folder, tile)
+        let seed = tile.id.to_u64() * 7919 + 13
+        for _ in 0..std.num.min<u64>((at.w * at.h / 2600.0).to_u64(), 26) {
+            if left == 0 { return }
+            let r = 2.0 + next_part(mut seed) * next_part(mut seed) * 7.0
+            let x = at.x + r + next_part(mut seed) * (at.w - r * 2.0)
+            let y = at.y + r + next_part(mut seed) * (at.h - r * 2.0)
+            if y - r < at.y + 34.0 && x - r < at.x + 120.0 { continue }
+            left -= 1
+            let _ = v.paint_rect(ui.PaintRect {
+                at: ui.Rect.new(x - r, y - r, r * 2.0, r * 2.0), radius: r
+                fill: ui.Color.mix_srgb(color, rgb(0x000000), 0.22)
+                border_w: r * 0.42, border_color: ui.Color.mix_srgb(color, rgb(0xd8202c), 0.20)
+            })
+        }
+    }
+}
+
+/// The next of a row of numbers from 0 to 1 that look random but are the same every time.
+priv fn next_part(mut seed: u64) -> f32 {
+    seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
+    (seed >> 8 & 0xFFFF).to_f32() / 65_536.0
 }
 
 priv fn name_tile(t: Tree, tile: Tile, least: f32, mut v: ui.View<Msg>) {
