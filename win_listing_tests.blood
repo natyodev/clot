@@ -1,6 +1,6 @@
 namespace clot
 
-/// Appends one `FILE_FULL_DIR_INFO` record the way Windows lays it out.
+/// Appends one `FILE_ID_BOTH_DIR_INFO` record the way Windows lays it out.
 priv fn record(mut buf: Vec<u8>, name: str, attrs: u32, tag: u32, size: u64, last: bool) {
     let wide = std.sys.to_win32_wide_path(name)
     let units = wide.len() - 1
@@ -58,4 +58,27 @@ test "a broken name or a cut-off record is counted, not trusted" {
     read_records(buf.view_of(), mut out)
     assert out.items.len() == 0
     assert out.unreadable == 2
+}
+
+test "a mostly empty disk image counts what it takes up, not what it claims" {
+    let buf: Vec<u8> = []
+    record(mut buf, "userdata.img", 0x220, 0, 3_000_000, true)
+    put_le(mut buf, 40, 549_755_813_888, 8)
+    put_le(mut buf, AT_ID, 88, 8)
+    let out = Listing { items: [] }
+    read_records(buf.view_of(), mut out)
+    assert out.items.len() == 1
+    assert out.items[0].size == .Some(3_000_000)
+    assert out.items[0].id == 88
+}
+
+test "the real path of a folder is read, and nonsense is left empty" {
+    let wide = std.sys.to_win32_wide_path("\\Users")
+    let units = wide.len() - 1
+    let buf: Vec<u8> = [0u8 for _ in 0..4 + units * 2]
+    put_le(mut buf, 0, units * 2, 4)
+    for i in 0..units { put_le(mut buf, 4 + i * 2, wide[i].to_u64(), 2) }
+    assert read_real_path(buf.view_of()).ends_with("\\Users")
+    put_le(mut buf, 0, 60_000, 4)
+    assert read_real_path(buf.view_of()) == ""
 }

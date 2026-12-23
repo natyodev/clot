@@ -1,5 +1,5 @@
 /// Windows folder listing through `GetFileInformationByHandleEx`: one call answers the names,
-/// kinds and sizes of hundreds of items, so no file is ever opened. A drive mounted in a folder
+/// kinds, sizes and numbers of hundreds of items, so no file is ever opened. A drive mounted in a folder
 /// shows up as a link here, so the scan stays on one drive without asking.
 namespace clot
 
@@ -9,18 +9,23 @@ priv const OPEN_EXISTING: u32 = 3
 priv const BACKUP_SEMANTICS: u32 = 0x0200_0000
 /// Opens a link itself, never what it points to.
 priv const OPEN_REPARSE_POINT: u32 = 0x0020_0000
-priv const FULL_DIR_INFO: u32 = 14
+priv const NAME_INFO: u32 = 2
+priv const ID_BOTH_DIR_INFO: u32 = 10
 priv const NO_MORE_FILES: u32 = 18
 priv const NO_HANDLE: u64 = std.u64.MAX
 priv const BUFFER: u64 = 65_536
 
-/// Offsets inside one `FILE_FULL_DIR_INFO` record.
-priv const AT_SIZE: u64 = 40
+/// Offsets inside one `FILE_ID_BOTH_DIR_INFO` record. The size is what the file takes up on the
+/// drive, which for sparse and compressed files is far less than what the file claims.
+priv const AT_SIZE: u64 = 48
 priv const AT_ATTRS: u64 = 56
 priv const AT_NAME_LEN: u64 = 60
 priv const AT_LINK_TAG: u64 = 64
-priv const AT_NAME: u64 = 68
+priv const AT_ID: u64 = 96
+priv const AT_NAME: u64 = 104
 
+/// Set for drives where one file can have several names, which also have lasting numbers.
+priv const HAS_HARD_LINKS: u32 = 0x0040_0000
 priv const ATTR_DIRECTORY: u32 = 0x10
 
 @derive(Copy)
@@ -32,6 +37,10 @@ priv shareable extern service WinSys {
     priv fn create_file(@ptr path: [u16], access: u32, share: u32, security: Option<WinPtr>, how: u32, flags: u32, template: u64) -> u64 = "CreateFileW";
     @target(os = "windows")
     priv fn read_info(handle: u64, kind: u32, @ptr mut buf: [u8], size: u32) -> i32 = "GetFileInformationByHandleEx";
+    @target(os = "windows")
+    priv fn volume_info(handle: u64, name: Option<WinPtr>, name_len: u32, serial: Option<WinPtr>, longest: Option<WinPtr>, @ptr mut flags: [u32], system: Option<WinPtr>, system_len: u32) -> i32 = "GetVolumeInformationByHandleW";
+    @target(os = "windows")
+    priv fn free_space(@ptr path: [u16], @ptr mut usable: [u64], @ptr mut total: [u64], @ptr mut free: [u64]) -> i32 = "GetDiskFreeSpaceExW";
     @target(os = "windows")
     priv fn close(handle: u64) -> i32 = "CloseHandle";
     @target(os = "windows")
@@ -45,9 +54,12 @@ pub layer WinFolders: Folders needs { WinSys } {
             let h = WinSys.create_file(wide.view_of(), LIST_DIRECTORY, SHARE_ALL, .None, OPEN_EXISTING, BACKUP_SEMANTICS | OPEN_REPARSE_POINT, 0)
             if h == NO_HANDLE { fail win_error(WinSys.last_error(), path) }
             defer { let _ = WinSys.close(h) }
-            let out = Listing { items: [] }
             let buf: Vec<u8> = [0u8 for _ in 0..BUFFER]
-            while WinSys.read_info(h, FULL_DIR_INFO, mut buf.slice_mut(0, BUFFER), BUFFER.to_u32()) != 0 {
+            let out = Listing { items: [] }
+            if WinSys.read_info(h, NAME_INFO, mut buf.slice_mut(0, BUFFER), BUFFER.to_u32()) != 0 {
+                out.real_path = read_real_path(buf.view_of())
+            }
+            while WinSys.read_info(h, ID_BOTH_DIR_INFO, mut buf.slice_mut(0, BUFFER), BUFFER.to_u32()) != 0 {
                 read_records(buf.view_of(), mut out)
             }
             let code = WinSys.last_error()
@@ -57,10 +69,41 @@ pub layer WinFolders: Folders needs { WinSys } {
             fail std.sys.io(.Invalid, path)
         }
     }
+
+    fn drive(path: str) -> Drive {
+        let d = Drive {}
+        if std.os.target() is .Windows {
+            let wide = std.sys.to_win32_wide_path(path)
+            let usable: [u64; 1] = [0]
+            let total: [u64; 1] = [0]
+            let free: [u64; 1] = [0]
+            if WinSys.free_space(wide.view_of(), mut usable, mut total, mut free) != 0 {
+                d.total = total[0]
+                d.free = free[0]
+            }
+            let h = WinSys.create_file(wide.view_of(), LIST_DIRECTORY, SHARE_ALL, .None, OPEN_EXISTING, BACKUP_SEMANTICS, 0)
+            if h != NO_HANDLE {
+                defer { let _ = WinSys.close(h) }
+                let flags: [u32; 1] = [0]
+                if WinSys.volume_info(h, .None, 0, .None, .None, mut flags, .None, 0) != 0 {
+                    d.has_ids = flags[0] & HAS_HARD_LINKS != 0
+                }
+            }
+        }
+        d
+    }
 }
 
 priv fn win_error(code: u32, path: str) -> std.sys.IoError {
     std.sys.io_of(std.sys.win32_error_to_errno(code), path)
+}
+
+/// The path in a `FILE_NAME_INFO`, which has no drive letter. Empty when it is not valid text.
+priv fn read_real_path(buf: [u8]) -> str {
+    let units = std.bytes.load_u32_le(buf, 0).to_u64() / 2
+    if 4 + units * 2 > buf.len { return "" }
+    let wide: Vec<u16> = [std.bytes.load_u16_le(buf, 4 + i * 2) for i in 0..units]
+    try { std.sys.utf16_to_utf8(wide)? } catch { std.sys.Utf16Invalid { .. } => "" }
 }
 
 /// Adds every record in `buf` to `out`, leaving out `.` and `..`.
@@ -97,5 +140,5 @@ priv fn read_record(buf: [u8], at: u64, mut out: Listing) {
     } else {
         .File
     }
-    out.items.push(Item { name, kind, size: .Some(std.bytes.load_u64_le(buf, at + AT_SIZE)) })
+    out.items.push(Item { name, kind, size: .Some(std.bytes.load_u64_le(buf, at + AT_SIZE)), id: std.bytes.load_u64_le(buf, at + AT_ID) })
 }

@@ -31,10 +31,12 @@ pub struct State {
     /// Goes up whenever the map has to be laid out again.
     pub rev: u64 = 0
     pub run: u64 = 0
+    priv began: u64 = 0
     priv laid_out: u64 = 0
 }
 
-priv const BATCH: u64 = 200
+/// How many folders are read at once.
+priv const BATCH: u64 = 1024
 /// How long one step reads before the window gets a turn, and how often the map catches up.
 priv const STEP_NS: u64 = 20_000_000
 priv const LAYOUT_NS: u64 = 250_000_000
@@ -42,7 +44,7 @@ priv const LAYOUT_NS: u64 = 250_000_000
 /// Whether a folder has been chosen yet.
 pub fn State.has_folder(s: State) -> bool { s.scan.tree.nodes[0].name != "" }
 
-pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Folders, std.sys.Fs, std.sys.Clock, ui.desktop.Host } {
+pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Folders, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ui.desktop.Host } {
     match msg {
         .Home => if s.home != "" {
             let path = s.home.clone()
@@ -99,23 +101,28 @@ priv fn ask_for_folder(mut s: State) -> Option<str> needs { ui.desktop.Host } {
     if paths.len() == 0 { .None } else { .Some(paths[0].clone()) }
 }
 
-priv fn start(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock } {
+priv fn start(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) needs { Folders, std.sys.Fs, std.sys.Clock } {
     let scan = try { Scan.start(path)? } catch {
         std.sys.IoError { kind, path: at } => {
             s.note = "Cannot scan $at: $kind"
             return
         }
     }
-    s = State { home: s.home.clone(), scan: move scan, scanning: true, rev: s.rev + 1, run: s.run + 1, laid_out: std.sys.Clock.now() }
+    let now = std.sys.Clock.now()
+    s = State { home: s.home.clone(), scan: move scan, scanning: true, rev: s.rev + 1, run: s.run + 1, began: now, laid_out: now }
     cmds.after(std.time.millis(0), .Step(s.run))
 }
 
-priv fn read_more(mut s: State, mut cmds: ui.Cmds<Msg>) needs { Folders, std.sys.Fs, std.sys.Clock } {
+priv fn read_more(mut s: State, mut cmds: ui.Cmds<Msg>) needs { Folders, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let from = std.sys.Clock.now()
     let now = from
     while s.scanning && now - from < STEP_NS {
         s.scanning = s.scan.step(BATCH)
         now = std.sys.Clock.now()
+    }
+    s.summary = Summary {
+        drive_total: s.scan.drive.total, drive_free: s.scan.drive.free, by_type: s.scan.by_type.clone(),
+        millis: (now - s.began) / 1_000_000, progress: s.scan.progress(),
     }
     if !s.scanning || now - s.laid_out >= LAYOUT_NS {
         s.laid_out = now

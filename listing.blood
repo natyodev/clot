@@ -1,22 +1,36 @@
 /// What is directly inside one folder. `PlainFolders` works everywhere; `WinFolders` also
-/// answers every size in the same trip.
+/// answers every size in the same trip. Many threads may list folders at once.
 namespace clot
 
 pub struct Item {
     pub name: str
     pub kind: std.sys.FileKind
-    /// `.None` when the listing did not say, so the scan has to ask for this item.
+    /// Space on disk. `.None` when the listing did not say, so the scan has to ask for this item.
     pub size: Option<u64> = .None
+    /// The drive's own number for this item, the same under every name it has. 0 when unknown.
+    pub id: u64 = 0
 }
 
 pub struct Listing {
     pub items: Vec<Item>
+    /// Where the system says this folder really is. Empty when unknown.
+    pub real_path: str = ""
     /// Items whose names are not valid text.
     pub unreadable: u64 = 0
 }
 
-pub service Folders {
+/// The drive a folder is on. Everything stays 0 or `false` when the system does not say.
+@derive(Copy)
+pub struct Drive {
+    pub total: u64 = 0
+    pub free: u64 = 0
+    /// Whether item numbers can be trusted to tell two names for one file apart from two files.
+    pub has_ids: bool = false
+}
+
+pub shareable service Folders {
     fn list(path: str) -> Listing fails { std.sys.IoError }
+    fn drive(path: str) -> Drive
 }
 
 pub layer PlainFolders: Folders needs { std.sys.Fs } {
@@ -27,4 +41,5 @@ pub layer PlainFolders: Folders needs { std.sys.Fs } {
             unreadable: found.invalid.len(),
         }
     }
+    fn drive(_path: str) -> Drive { Drive {} }
 }
