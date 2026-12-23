@@ -3,16 +3,15 @@ namespace clot
 
 /// What fills the window under the summary.
 @derive(Copy, Eq)
-pub enum View { Map, Biggest, Types, Rebuildable }
+pub enum View { Map, Biggest, Types }
 
-pub const VIEWS: [View; 4] = [.Map, .Biggest, .Types, .Rebuildable]
+pub const VIEWS: [View; 3] = [.Map, .Biggest, .Types]
 
 pub fn View.label(view: View) -> str {
     match view {
         .Map => "Map"
         .Biggest => "Biggest files"
         .Types => "File types"
-        .Rebuildable => "Can be rebuilt"
     }
 }
 
@@ -67,11 +66,9 @@ pub struct State {
     pub run: u64 = 0
     priv began: u64 = 0
     pub view: View = .Map
-    /// The rows of two of the views, and the scan each was worked out for.
+    /// The rows of the list, and the scan they were worked out for.
     pub biggest: Vec<u32> = []
-    pub rebuildable: Vec<Hint> = []
     priv biggest_run: u64 = 0
-    priv rebuildable_run: u64 = 0
     /// The scan whose blood is moving.
     priv beating: u64 = 0
     priv laid_out: u64 = 0
@@ -179,11 +176,6 @@ priv fn fill_rows(mut s: State) {
     if s.view == .Biggest && s.biggest_run != s.run {
         s.biggest_run = s.run
         s.biggest = s.scan.tree.biggest_files(ROWS)
-    }
-    if s.view == .Rebuildable && s.rebuildable_run != s.run {
-        s.rebuildable_run = s.run
-        s.rebuildable = s.scan.tree.rebuildable()
-        s.rebuildable.truncate(ROWS)
     }
 }
 

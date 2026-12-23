@@ -208,8 +208,6 @@ test "each tab fills the window with its own view" {
         assert screen.app.s.view == .Biggest && screen.shows(["view", "list"]) && !screen.shows(["view", "map"])
         screen.input(tab(2))
         assert screen.app.s.view == .Types && screen.shows(["view", "types"]) && !screen.shows(["view", "list"])
-        screen.input(tab(3))
-        assert screen.app.s.view == .Rebuildable && screen.shows(["view", "list"])
         screen.input(tab(0))
         assert screen.app.s.view == .Map && screen.shows(["view", "map"])
     }

@@ -6,9 +6,6 @@
 /// somewhere else, as antivirus sandboxes make, is left out.
 namespace clot
 
-/// Kept as its own entry at any size, because it says what the `target` beside it is.
-priv const CARGO: str = "cargo.toml"
-
 pub struct Scan {
     pub tree: Tree
     pub drive: Drive
@@ -126,7 +123,7 @@ priv fn ask_then_sort(mut out: Found, folder: str, item: Item, device: u64) need
 priv fn sort_item(mut out: Found, item: Item, kind: std.sys.FileKind, size: u64, id: u64) {
     match kind {
         .Dir => out.dirs.push(item.name.clone())
-        .File => if size >= BIG_FILE || std.text.ascii_lower_str(item.name) == CARGO {
+        .File => if size >= BIG_FILE {
             out.big.push(Item { name: item.name.clone(), kind, size: .Some(size), id })
         } else {
             out.small.push(Small { id, size, kind: type_index(item.name) })

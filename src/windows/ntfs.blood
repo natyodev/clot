@@ -227,7 +227,7 @@ pub fn add_entry(mut out: Batch, move e: Entry) {
     if e.folder {
         e.size = 0
         out.folders.push(move e)
-    } else if e.size >= BIG_FILE || std.text.ascii_lower_str(e.name) == CARGO {
+    } else if e.size >= BIG_FILE {
         out.big.push(move e)
     } else {
         out.small.push(SmallEntry { parent: e.parent, size: e.size, kind: type_index(e.name) })

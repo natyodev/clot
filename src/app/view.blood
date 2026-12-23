@@ -244,7 +244,6 @@ priv fn draw_view(s: State, mut v: ui.View<Msg>) {
             .Map => draw_map(s, area, mut v)
             .Biggest => draw_biggest(s, area, mut v)
             .Types => draw_types(s, area, mut v)
-            .Rebuildable => draw_rebuildable(s, area, mut v)
         }
     }
 }

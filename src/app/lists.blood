@@ -1,4 +1,4 @@
-/// The views beside the map: the biggest files, bytes per file type, and folders tools can remake.
+/// The views beside the map: the biggest files, and bytes per file type.
 namespace clot
 
 priv const ROW: f32 = 28.0
@@ -19,12 +19,6 @@ pub fn draw_biggest(s: State, area: ui.Rect, mut v: ui.View<Msg>) {
         color: type_color(file_type(t.nodes[id.to_u64()].name))
     } for id in s.biggest]
     draw_rows(s, area, "The biggest single files. Click to select, double-click to see one on the map.", rows, mut v)
-}
-
-pub fn draw_rebuildable(s: State, area: ui.Rect, mut v: ui.View<Msg>) {
-    let t = s.scan.tree
-    let rows = [Row { id: hint.id, name: hint.reason.clone(), about: t.path(hint.id), color: rgb(0x5e5254) } for hint in s.rebuildable]
-    draw_rows(s, area, "Only a hint: programs can usually make these folders again. Check before you remove anything.", rows, mut v)
 }
 
 priv fn draw_rows(s: State, area: ui.Rect, about: str, rows: Vec<Row>, mut v: ui.View<Msg>) {
