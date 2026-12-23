@@ -1,0 +1,77 @@
+namespace clot
+
+/// The example drive just after the uninstaller of its one app was started.
+priv fn uninstalling() -> Screen needs { Folders, Volume, FileManager, Uninstaller, Trash, std.sys.Fs, std.sys.Clock, std.sys.Clock.TestControl, std.tasks.Tasks, ui.desktop.Host, ui.desktop.MemoryDesktopCtrl } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/keep")?
+    std.sys.Fs.write("/keep/film.mp4", [0u8 for _ in 0..300_000])?
+    let screen = ask_to_uninstall()?
+    screen.input(.Activate { id: answer("move") })
+    screen
+}
+
+test "an app disappears from the map by itself once its folder is gone" {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash, SomeApps } {
+        std.sys.Clock.Test.set_step(std.time.millis(1))
+        let screen = uninstalling()?
+        let bin = find(screen.app.s, "/Program Files/Editor/bin")
+        assert screen.app.s.watching && screen.app.s.watched.len() == 1
+        // Nothing changes while the uninstaller still waits for its own answer.
+        for _ in 0..40 { tell(mut screen.app.s, .Look) }
+        assert screen.app.s.scan.tree.nodes[0].size == 2_300_000 && screen.app.s.watched.len() == 1
+        // Zoomed in, with a menu open, on what goes away.
+        tell(mut screen.app.s, .Open(bin))
+        tell(mut screen.app.s, .OpenItem(bin, 1.0, 1.0))
+        std.sys.Fs.remove_tree("/Program Files/Editor")?
+        tell(mut screen.app.s, .Look)
+        screen.show()
+        assert screen.app.s.scan.tree.nodes[0].size == 300_000 && screen.app.s.scan.tree.nodes[0].files == 1
+        assert screen.app.s.scan.tree.path(screen.app.s.folder) == "/Program Files" && screen.app.s.item_menu is .None
+        assert screen.app.s.notice == "Editor is uninstalled. Its ${show_size(2_000_000)} are gone from the map."
+        assert screen.app.s.watched.len() == 0 && !screen.app.s.watching
+    }
+}
+
+test "what an uninstaller leaves behind stays on the map, with its real size" {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash, SomeApps } {
+        std.sys.Clock.Test.set_step(std.time.millis(1))
+        let screen = uninstalling()?
+        std.sys.Fs.remove_tree("/Program Files/Editor/bin")?
+        std.sys.Fs.make_dir_all("/Program Files/Editor/saves")?
+        std.sys.Fs.write("/Program Files/Editor/saves/game.sav", [0u8 for _ in 0..500_000])?
+        std.sys.write_text("/unregistered", "")?
+        for _ in 0..2 { tell(mut screen.app.s, .Look) }
+        let t = screen.app.s.scan.tree
+        assert t.nodes[0].size == 800_000 && t.nodes[0].files == 2
+        assert t.nodes[find(screen.app.s, "/Program Files/Editor/saves").to_u64()].size == 500_000 && t.find_folder("/Program Files/Editor/bin") is .None
+        assert screen.app.s.notice == "Editor is uninstalled, but left ${show_size(500_000)} in its folder."
+        // It may still be deleting, so Clot looks a little longer, and then stops.
+        std.sys.Fs.remove_tree("/Program Files/Editor/saves")?
+        for _ in 0..28 { tell(mut screen.app.s, .Look) }
+        assert screen.app.s.scan.tree.nodes[0].size == 300_000 && screen.app.s.watched.len() == 0
+    }
+}
+
+test "a new scan keeps the watch, and has the last word" {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash, SomeApps } {
+        std.sys.Clock.Test.set_step(std.time.millis(1))
+        let screen = uninstalling()?
+        tell(mut screen.app.s, .Rescan)
+        std.sys.Fs.remove_tree("/Program Files/Editor")?
+        tell(mut screen.app.s, .Look)
+        assert screen.app.s.scanning && screen.app.s.watched.len() == 1 && screen.app.s.watching
+        while screen.app.s.scanning { tell(mut screen.app.s, .Step(screen.app.s.run)) }
+        tell(mut screen.app.s, .Look)
+        assert screen.app.s.watched.len() == 0 && screen.app.s.notice == "" && screen.app.s.scan.tree.nodes[0].files >= 1
+    }
+}
+
+test "Steam's note says whether a game is still installed" {
+    provide { std.sys.MemFs, NoUninstaller } {
+        std.sys.Fs.make_dir_all("/Steam/steamapps/common/Game")?
+        std.sys.write_text("/Steam/steamapps/appmanifest_7.acf", "")?
+        let game = Installed { name: "Game", id: "steam:7" }
+        assert is_registered(game, "/Steam/steamapps/common/Game")
+        std.sys.Fs.remove_tree("/Steam/steamapps")?
+        assert !is_registered(game, "/Steam/steamapps/common/Game")
+    }
+}

@@ -1,0 +1,89 @@
+/// Watches the apps whose uninstallers were started, and takes them off the map once they are gone.
+namespace clot
+
+/// An app whose uninstaller was started.
+pub struct Watched {
+    pub app: Installed
+    pub path: str
+    /// What it took up when its uninstaller started.
+    pub size: u64
+    pub looks: u32 = 0
+    /// How many of the looks found the app no longer registered, but its folder still there.
+    pub leftover: u32 = 0
+}
+
+/// Time between two looks.
+priv const LOOK_MS: i64 = 2000
+/// After an hour nobody is uninstalling any more.
+priv const MOST_LOOKS: u32 = 1800
+/// An uninstaller may still be deleting after it took the app off the list. So what is left is
+/// read again a few times, and the last one ends the watch.
+priv const LAST_READ: u32 = 30
+
+pub fn watch(mut s: State, move app: Watched, mut cmds: ui.Cmds<Msg>) {
+    s.watched.push(move app)
+    look_later(mut s, mut cmds)
+}
+
+priv fn look_later(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.watched.len() == 0 || s.watching { return }
+    s.watching = true
+    cmds.after(std.time.millis(LOOK_MS), .Look)
+}
+
+/// Looks at every watched app once.
+pub fn look(mut s: State, mut cmds: ui.Cmds<Msg>) needs { Folders, Uninstaller, std.sys.Fs, std.tasks.Tasks } {
+    s.watching = false
+    // A running scan sees for itself what is there.
+    if !s.scanning {
+        let open: Vec<Watched> = []
+        while s.watched.try_pop() is .Some(app) { if !is_over(mut s, mut app) { open.push(move app) } }
+        s.watched = move open
+    }
+    look_later(mut s, mut cmds)
+}
+
+/// Whether there is nothing more to wait for.
+priv fn is_over(mut s: State, mut app: Watched) -> bool needs { Folders, Uninstaller, std.sys.Fs, std.tasks.Tasks } {
+    app.looks += 1
+    let there = is_there(app.path)
+    if !there {
+        // With the whole drive gone, nobody can tell.
+        if !is_there(s.scan.tree.nodes[0].name) { return false }
+        if s.scan.tree.find_folder(app.path) is .Some(id) {
+            forget(mut s, id)
+            count_again(mut s)
+            s.notice = "${ui.tokens.fit(app.app.name, 50, .Middle)} is uninstalled. Its ${show_size(app.size)} are gone from the map."
+        }
+        return true
+    }
+    if is_registered(app.app, app.path) {
+        app.leftover = 0
+        return app.looks >= MOST_LOOKS
+    }
+    app.leftover += 1
+    if app.leftover is 2 | 10 | LAST_READ { read_leftovers(mut s, app) }
+    app.leftover >= LAST_READ
+}
+
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => true } }
+
+/// Reads only the app's folder again, and puts what is still in it on the map.
+priv fn read_leftovers(mut s: State, app: Watched) needs { Folders, std.sys.Fs, std.tasks.Tasks } {
+    let .Some(id) = s.scan.tree.find_folder(app.path) else { return }
+    let rest = try { Scan.start(app.path)? } catch { std.sys.IoError { .. } => return }
+    while rest.step(BATCH) {}
+    if rest.tree.nodes[0].size == s.scan.tree.nodes[id.to_u64()].size { return }
+    leave_views(mut s, id, id)
+    s.scan.tree.refill(id, rest.tree)
+    count_again(mut s)
+    s.notice = "${ui.tokens.fit(app.app.name, 50, .Middle)} is uninstalled, but left ${show_size(rest.tree.nodes[0].size)} in its folder."
+}
+
+/// Brings the totals and the free space up to date with the map.
+priv fn count_again(mut s: State) needs { Folders } {
+    let root = s.scan.tree.nodes[0].name.clone()
+    s.scan.drive = Folders.drive(root)
+    s.summary.drive_total = s.scan.drive.total
+    s.summary.drive_free = s.scan.drive.free
+}

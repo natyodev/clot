@@ -26,6 +26,8 @@ pub service Uninstaller {
     /// Whether this system can uninstall anything.
     fn works() -> bool
     fn installed() -> Vec<Installed>
+    /// Whether the system still has the app `id` on its list.
+    fn knows(id: str) -> bool
     /// Starts the uninstaller of the app `id`, never with the rights of an administrator.
     fn start(id: str) fails { NotStarted }
     /// The same inside a copy of Clot that has no such rights any more.
@@ -38,6 +40,7 @@ pub service Uninstaller {
 pub layer NoUninstaller: Uninstaller {
     fn works() -> bool { false }
     fn installed() -> Vec<Installed> { [] }
+    fn knows(_id: str) -> bool { false }
     fn start(_id: str) fails { NotStarted } { fail NotStarted { why: "Not available on this system yet." } }
     fn start_here(_id: str) fails { NotStarted } { fail NotStarted { why: "Not available on this system yet." } }
     fn show_list() fails { NotStarted } { fail NotStarted { why: "Not available on this system yet." } }
@@ -117,6 +120,19 @@ pub fn find_steam_game(library: str, name: str) -> Option<Installed> needs { std
         return .Some(Installed { name: if title == "" { name.clone() } else { title }, id: "steam:$number" })
     }
     .None
+}
+
+/// Whether an app in the folder `path` still counts as installed.
+pub fn is_registered(app: Installed, path: str) -> bool needs { Uninstaller, std.sys.Fs } {
+    if !app.id.starts_with("steam:") { return Uninstaller.knows(app.id) }
+    let slash = if path.starts_with("/") { "/" } else { "\\" }
+    // Two up from `steamapps/common/Game`.
+    let library = path.clone()
+    for _ in 0..2 {
+        let cut = try { std.text.rfind(library, slash)? } catch { NotFound {} => return false }
+        library = library[0..cut].clone()
+    }
+    try { std.sys.Fs.exists("$library${slash}appmanifest_${app.id["steam:".len()..]}.acf")? } catch { std.sys.IoError { .. } => true }
 }
 
 /// The number in `appmanifest_570.acf`.

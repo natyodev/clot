@@ -6,6 +6,8 @@ layer SomeApps: Uninstaller needs { std.sys.Fs } {
     fn installed() -> Vec<Installed> {
         [Installed { name: "Editor", id: "all:editor", folder: "/Program Files/Editor" }]
     }
+    /// Forgets it once the test writes `/unregistered`.
+    fn knows(_id: str) -> bool { try { !std.sys.Fs.exists("/unregistered")? } catch { std.sys.IoError { .. } => true } }
     fn start(id: str) fails { NotStarted } { try { std.sys.write_text("/started", id)? } catch { std.sys.IoError { .. } => fail NotStarted { why: "No." } } }
     fn start_here(_id: str) fails { NotStarted } { fail NotStarted { why: "No." } }
     fn show_list() fails { NotStarted } { try { std.sys.write_text("/started", "the list")? } catch { std.sys.IoError { .. } => fail NotStarted { why: "No." } } }

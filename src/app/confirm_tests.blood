@@ -180,7 +180,7 @@ test "the button starts the app's own uninstaller, and Clot moves nothing itself
         screen.input(.Activate { id: answer("move") })
         assert std.sys.Fs.read_text("/started")? == "all:editor"
         assert std.sys.Fs.exists("/Program Files/Editor/bin/editor.exe")? && !std.sys.Fs.exists("/bin-of-test/item")?
-        assert screen.app.s.leaving is .None && screen.app.s.notice == "The uninstaller of Editor is starting. Scan again once it is done."
+        assert screen.app.s.leaving is .None && screen.app.s.notice == "The uninstaller of Editor is starting. The map changes by itself once it is gone."
     }
 }
 

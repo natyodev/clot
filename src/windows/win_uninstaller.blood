@@ -87,6 +87,18 @@ pub layer WinUninstaller: Uninstaller needs { WinRegistry, WinRights, WinSys, Wi
         out
     }
 
+    fn knows(id: str) -> bool {
+        for (front, root, path) in places() {
+            if !id.starts_with(front) { continue }
+            let key = open_apps(root, path)
+            if key == 0 { return true }
+            let text = read_value(key, id[front.len()..], "UninstallString")
+            if std.os.target() is .Windows { let _ = WinRegistry.close_key(key) }
+            return text != ""
+        }
+        false
+    }
+
     fn start(id: str) fails { NotStarted } {
         if std.os.target() is .Windows {
             // Looked at here as well, because the copy of Clot has no window to say what is wrong.

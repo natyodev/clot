@@ -113,6 +113,23 @@ pub fn Tree.remove(mut t: Tree, id: u32) -> bool {
     true
 }
 
+/// Puts what a newer scan of the folder `id` found in place of what was in it.
+pub fn Tree.refill(mut t: Tree, id: u32, newer: Tree) {
+    while t.nodes[id.to_u64()].first_child != NONE { let _ = t.remove(t.nodes[id.to_u64()].first_child) }
+    // The numbers of the new items here, by their numbers there.
+    let here: Vec<u32> = [id]
+    for i in 1..newer.nodes.len() {
+        let n = newer.nodes[i]
+        here.push(t.link_item(here[n.parent.to_u64()], n.name, n.kind, n.size, n.files))
+    }
+    let at = id
+    while at != NONE {
+        t.nodes[at.to_u64()].size += newer.nodes[0].size
+        t.nodes[at.to_u64()].files += newer.nodes[0].files
+        at = t.nodes[at.to_u64()].parent
+    }
+}
+
 /// The folder `id` is in, or `.None` for the root.
 pub fn Tree.parent(t: Tree, id: u32) -> Option<u32> {
     let up = t.nodes[id.to_u64()].parent

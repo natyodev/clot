@@ -55,6 +55,8 @@ pub enum Msg {
     MoveNow
     /// Starts the uninstaller in question. Only the button in the question sends this.
     UninstallNow
+    /// Looks whether apps that were being uninstalled are gone.
+    Look
     /// Answers either question with no.
     CancelMove
 }
@@ -86,7 +88,10 @@ pub struct State {
     pub asked: Option<Asked> = .None
     /// The app that may be uninstalled, while that question is on screen.
     pub leaving: Option<Leaving> = .None
-    /// Whether anything went to the bin since the scan, so the bytes per type are a little old.
+    /// Apps whose uninstallers were started, and whether the next look at them is on its way.
+    pub watched: Vec<Watched> = []
+    pub watching: bool = false
+    /// Whether anything went away since the scan, so the bytes per type are a little old.
     pub moved: bool = false
     /// Text for the clipboard, which only the window itself can reach.
     pub to_copy: Option<str> = .None
@@ -194,7 +199,8 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Folde
         .Do(action) => if s.item_menu.take() is .Some(menu) { do_action(mut s, move menu, action, mut cmds) }
         .HideNotice => s.notice = ""
         .MoveNow => if s.asked.take() is .Some(asked) { move_asked(mut s, move asked) }
-        .UninstallNow => if s.leaving.take() is .Some(leaving) { uninstall(mut s, move leaving) }
+        .UninstallNow => if s.leaving.take() is .Some(leaving) { uninstall(mut s, move leaving, mut cmds) }
+        .Look => look(mut s, mut cmds)
         .CancelMove => {
             s.asked = .None
             s.leaving = .None
@@ -292,25 +298,34 @@ priv fn move_asked(mut s: State, move asked: Asked) needs { Trash, std.sys.Fs, s
 }
 
 /// Starts the uninstaller the person said yes to. What it does then is between the two of them.
-priv fn uninstall(mut s: State, move leaving: Leaving) needs { Uninstaller, std.sys.Clock } {
+priv fn uninstall(mut s: State, move leaving: Leaving, mut cmds: ui.Cmds<Msg>) needs { Uninstaller, std.sys.Clock } {
     if std.sys.Clock.now() - leaving.what.since < READ_NS {
         s.leaving = .Some(move leaving)
         return
     }
     let name = ui.tokens.fit(leaving.app.name, 50, .Middle)
-    s.notice = try {
-        Uninstaller.start(leaving.app.id)?
-        if leaving.is_steam() { "Steam now asks about $name. Scan again once it is gone." } else { "The uninstaller of $name is starting. Scan again once it is done." }
-    } catch { NotStarted { why } => "$name was not uninstalled. $why" }
+    try { Uninstaller.start(leaving.app.id)? } catch {
+        NotStarted { why } => {
+            s.notice = "$name was not uninstalled. $why"
+            return
+        }
+    }
+    s.notice = "${if leaving.is_steam() { "Steam now asks about $name." } else { "The uninstaller of $name is starting." }} The map changes by itself once it is gone."
+    watch(mut s, Watched { app: Installed { name: leaving.app.name.clone(), id: leaving.app.id.clone() }, path: leaving.what.path.clone(), size: leaving.what.size }, mut cmds)
 }
 
 /// Takes an item that is gone out of everything on screen.
 priv fn forget(mut s: State, id: u32) {
-    let up = s.scan.tree.parent(id) ?? ROOT
-    if s.scan.tree.chain(s.folder).contains(id) { s.folder = up }
+    leave_views(mut s, id, s.scan.tree.parent(id) ?? ROOT)
+    let _ = s.scan.tree.remove(id)
+}
+
+/// Lets go of everything in the folder `id` before it changes. The map shows `instead` if it was in there.
+priv fn leave_views(mut s: State, id: u32, instead: u32) {
+    if s.scan.tree.chain(s.folder).contains(id) { s.folder = instead }
+    if s.item_menu is .Some(menu) && s.scan.tree.chain(menu.id).contains(id) { s.item_menu = .None }
     s.selected = .None
     s.hover = .None
-    let _ = s.scan.tree.remove(id)
     s.biggest = []
     s.biggest_run = 0
     s.moved = true
@@ -366,7 +381,9 @@ priv fn start(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) needs { Folders, 
     if s.fast.take() is .Some(old) { old.close() }
     let fast = FastScan.start(scan.tree.nodes[0].name)
     let summary = Summary { progress: scan.progress() }
-    s = State { fast: move fast, summary, home: s.home.clone(), drives: s.drives.clone(), scan: move scan, scanning: true, rev: s.rev + 1, run: s.run + 1, began: now, laid_out: now }
+    let watched: Vec<Watched> = []
+    while s.watched.try_pop() is .Some(app) { watched.push(move app) }
+    s = State { watched: move watched, watching: s.watching, fast: move fast, summary, home: s.home.clone(), drives: s.drives.clone(), scan: move scan, scanning: true, rev: s.rev + 1, run: s.run + 1, began: now, laid_out: now }
     cmds.after(std.time.millis(0), .Step(s.run))
 }
 
