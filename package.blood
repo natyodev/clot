@@ -10,5 +10,6 @@ Package {
     ]
     ffi: Ffi {
         symbols: ["CreateFileW", "GetFileInformationByHandleEx", "GetVolumeInformationByHandleW", "GetDiskFreeSpaceExW", "ReadFile", "GetOverlappedResult", "CreateEventW", "GetLogicalDrives", "GetDriveTypeW", "CloseHandle", "GetLastError", "clot_on_message", "SetWindowsHookExW", "CallNextHookEx", "GetCurrentThreadId", "PostMessageW", "lstrcpyW", "SHFileOperationW", "SHQueryRecycleBinW", "GetActiveWindow", "GetFinalPathNameByHandleW", "ShellExecuteW", "GetWindowsDirectoryW", "GetModuleHandleW", "GetSystemMetrics", "LoadImageW", "SendMessageW", "RegOpenKeyExW", "RegEnumKeyExW", "RegGetValueW", "RegCloseKey", "IsUserAnAdmin", "GetShellWindow", "GetWindowThreadProcessId", "OpenProcess", "OpenProcessToken", "DuplicateTokenEx", "CreateProcessWithTokenW", "AllowSetForegroundWindow", "GetModuleFileNameW"]
+        windows: Link { libs: ["advapi32"] }
     }
 }
