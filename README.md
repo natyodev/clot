@@ -13,6 +13,15 @@ blood build clot.main -o clot
 
 `clot` opens the window. `clot --list FOLDER` prints the biggest folders instead.
 
+## Where things are
+
+- `main.blood` starts Clot: it opens the window or runs `--list`.
+- `disk/` reads folders and drives.
+- `results/` holds what a scan found: the folder tree, the biggest files, file types and sizes.
+- `window/` is everything you see and click.
+
+Tests sit beside the code they test, in files ending in `_tests.blood`.
+
 ## Keys
 
 Ctrl+O chooses a folder, F5 scans again, Backspace goes up a folder and Escape clears the selection. Double-click a folder on the map to zoom in.
