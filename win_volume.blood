@@ -1,0 +1,44 @@
+/// Reads a Windows drive below its folders. The drive is opened for reading only, so nothing here
+/// can change it, and Windows refuses anyone who is not an administrator.
+namespace clot
+
+priv const GENERIC_READ: u32 = 0x8000_0000
+
+priv shareable extern service WinDrive {
+    @target(os = "windows")
+    priv fn read_file(handle: WinPtr, @ptr mut buf: [u8], size: u32, @ptr mut got: [u32], @ptr mut place: [u64]) -> i32 = "ReadFile";
+}
+
+pub layer WinVolume: Volume needs { WinSys, WinDrive } {
+    fn open(root: str) -> Option<u64> {
+        if std.os.target() is .Windows {
+            let name: Vec<u16> = []
+            for b in std.bytes.of_str("\\\\.\\${root[0..2]}") { name.push(b.to_u16()) }
+            name.push(0)
+            let h = WinSys.create_file(name.view_of(), GENERIC_READ, SHARE_ALL, .None, OPEN_EXISTING, 0, 0)
+            if h == NO_HANDLE { .None } else { .Some(h) }
+        } else {
+            .None
+        }
+    }
+    fn read(handle: u64, at: u64, mut buf: [u8]) -> bool {
+        if std.os.target() is .Windows {
+            let got: [u32; 1] = [0]
+            // An OVERLAPPED: only its third field, the place to read from, is used.
+            let place: [u64; 4] = [0, 0, at, 0]
+            WinDrive.read_file(WinPtr { addr: handle }, mut buf, buf.len.to_u32(), mut got, mut place) != 0 && got[0].to_u64() == buf.len
+        } else {
+            false
+        }
+    }
+    fn close(handle: u64) {
+        if std.os.target() is .Windows { let _ = WinSys.close(handle) }
+    }
+}
+
+/// For systems whose drives Clot can only scan folder by folder.
+pub layer NoVolume: Volume {
+    fn open(_root: str) -> Option<u64> { .None }
+    fn read(_handle: u64, _at: u64, mut _buf: [u8]) -> bool { false }
+    fn close(_handle: u64) {}
+}

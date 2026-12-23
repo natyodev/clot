@@ -1,0 +1,307 @@
+/// Scans a whole NTFS drive by reading its file table, instead of opening every folder. Windows
+/// only lets administrators do that. It only ever reads.
+namespace clot
+
+pub shareable service Volume {
+    /// Opens the drive a path starts with, for reading only.
+    fn open(root: str) -> Option<u64>
+    /// Fills `buf` from `at` bytes into the drive.
+    fn read(handle: u64, at: u64, mut buf: [u8]) -> bool
+    fn close(handle: u64)
+}
+
+/// How much one thread reads at a time.
+priv const CHUNK: u64 = 1_048_576
+/// Unused parts of the table shorter than this are read anyway, because skipping costs more.
+priv const WORTH_SKIPPING: u64 = 262_144
+priv const PIECE: u64 = 65_536
+
+priv struct Table { runs: Vec<Run>, bytes: u64, used: Vec<u8> }
+
+/// A stretch of the table to read: its first record, and where it is on the drive.
+@derive(Copy)
+priv struct Stretch { record: u64, disk: u64, bytes: u64 }
+
+/// Scans the drive whose top folder is `root`. `.None` when it cannot be read this way, so the
+/// caller can scan folder by folder instead.
+pub fn Scan.of_drive(root: str) -> Option<Scan> needs { Volume, Folders, std.tasks.Tasks } {
+    if !is_drive_root(root) { return .None }
+    let h = Volume.open(root) ?? { return .None }
+    let table = find_table(h)
+    Volume.close(h)
+    let .Some((l, t)) = table else { return .None }
+    let stretches = plan_reads(l, t) ?? { return .None }
+    let next = std.sync.Atomic.new<u64>(0)
+    let failed = std.sync.Atomic.new<bool>(false)
+    let batches = std.tasks.run_workers(std.tasks.Tasks.width(), |_w| read_stretches(root, l, stretches.view_of(), next, failed))
+    if failed.load(.Acquire) { return .None }
+    build(root, batches, t.bytes / l.record)
+}
+
+/// Finds every part of the table, and which of its records are in use.
+priv fn find_table(h: u64) -> Option<(Layout, Table)> needs { Volume } {
+    let boot: Vec<u8> = Vec.filled(4096, 0u8)
+    if !Volume.read(h, 0, mut boot.slice_mut(0, 4096)) { return .None }
+    let l = read_layout(boot.view_of()) ?? { return .None }
+    let size = if l.record > 4096 { l.record } else { 4096 }
+    let first: Vec<u8> = Vec.filled(size, 0u8)
+    if !Volume.read(h, l.table, mut first.slice_mut(0, size)) || !open_record(mut first.slice_mut(0, size), 0, l.record) { return .None }
+    let t = Table { runs: [], bytes: 0, used: [] }
+    let used_runs: Vec<Run> = []
+    let used_bytes: u64 = 0
+    let list: Vec<u8> = []
+    let next = first_attr(first.view_of(), 0, l.record)
+    while next is .Some(a) {
+        if a.kind == ATTR_DATA && !a.named {
+            t.runs = a.runs(first.view_of(), l.cluster) ?? { return .None }
+            t.bytes = std.bytes.load_u64_le(first.view_of(), a.at + 48)
+        } else if a.kind == ATTR_BITMAP && a.outside {
+            used_runs = a.runs(first.view_of(), l.cluster) ?? { return .None }
+            used_bytes = std.bytes.load_u64_le(first.view_of(), a.at + 48)
+        } else if a.kind == ATTR_LIST {
+            list = read_contents(h, first.view_of(), a, l) ?? { return .None }
+        }
+        next = next_attr(first.view_of(), a, 0, l.record)
+    }
+    if !follow_list(h, l, list, mut t.runs, mut used_runs) || !covers(t.runs, t.bytes) { return .None }
+    if used_bytes >= t.bytes / l.record / 8 && used_bytes < 1 << 32 && covers(used_runs, used_bytes) {
+        t.used = read_runs(h, used_runs, used_bytes, l) ?? []
+    }
+    .Some((l, t))
+}
+
+/// A table in very many parts lists the rest of them in records of its own.
+priv fn follow_list(h: u64, l: Layout, list: Vec<u8>, mut table: Vec<Run>, mut used: Vec<Run>) -> bool needs { Volume } {
+    let at: u64 = 0
+    let done: Vec<u64> = [0]
+    while at + 26 <= list.len() {
+        let kind = std.bytes.load_u32_le(list.view_of(), at)
+        let len = std.bytes.load_u16_le(list.view_of(), at + 4).to_u64()
+        let record = std.bytes.load_u64_le(list.view_of(), at + 16) & 0xFFFF_FFFF_FFFF
+        if len < 26 { return false }
+        if (kind == ATTR_DATA || kind == ATTR_BITMAP) && !done.contains(record) {
+            done.push(record)
+            let place = find_in(table, record * l.record) ?? { return false }
+            let size = if l.record > 4096 { l.record } else { 4096 }
+            let buf: Vec<u8> = Vec.filled(size, 0u8)
+            let inside = place % size
+            if !Volume.read(h, place - inside, mut buf.slice_mut(0, size)) || !open_record(mut buf.slice_mut(0, size), inside, l.record) { return false }
+            let next = first_attr(buf.view_of(), inside, l.record)
+            while next is .Some(a) {
+                if a.kind == ATTR_DATA && !a.named {
+                    table.append_copy(a.runs(buf.view_of(), l.cluster) ?? { return false })
+                } else if a.kind == ATTR_BITMAP {
+                    used.append_copy(a.runs(buf.view_of(), l.cluster) ?? { return false })
+                }
+                next = next_attr(buf.view_of(), a, inside, l.record)
+            }
+        }
+        at += len
+    }
+    table.sort_by { a, b => a.from.cmp(b.from) }
+    used.sort_by { a, b => a.from.cmp(b.from) }
+    true
+}
+
+priv fn read_contents(h: u64, buf: [u8], a: Attr, l: Layout) -> Option<Vec<u8>> needs { Volume } {
+    if a.inside(buf) is .Some((from, to)) { return .Some([buf[i] for i in from..to]) }
+    let runs = a.runs(buf, l.cluster) ?? { return .None }
+    let bytes = std.bytes.load_u64_le(buf, a.at + 48)
+    if bytes > 16_777_216 || !covers(runs, bytes) { return .None }
+    read_runs(h, runs, bytes, l)
+}
+
+priv fn read_runs(h: u64, runs: Vec<Run>, bytes: u64, l: Layout) -> Option<Vec<u8>> needs { Volume } {
+    let out: Vec<u8> = Vec.filled((bytes + l.cluster - 1) / l.cluster * l.cluster, 0u8)
+    for run in runs {
+        let at: u64 = 0
+        while at < run.bytes && run.from + at < out.len() {
+            let n = least(CHUNK, least(run.bytes - at, out.len() - run.from - at))
+            if !Volume.read(h, run.disk + at, mut out.slice_mut(run.from + at, run.from + at + n)) { return .None }
+            at += n
+        }
+    }
+    out.truncate(bytes)
+    .Some(out)
+}
+
+priv fn least(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
+
+/// Whether the runs hold all of the first `bytes`, with no gap.
+priv fn covers(runs: Vec<Run>, bytes: u64) -> bool {
+    let at: u64 = 0
+    for run in runs {
+        if run.from != at { return false }
+        at += run.bytes
+    }
+    bytes > 0 && at >= bytes
+}
+
+priv fn find_in(runs: Vec<Run>, at: u64) -> Option<u64> {
+    for run in runs { if at >= run.from && at < run.from + run.bytes { return .Some(run.disk + at - run.from) } }
+    .None
+}
+
+/// Splits the used parts of the table into reads. `.None` when a record is cut in two by a run,
+/// which only drives with tiny clusters can have.
+priv fn plan_reads(l: Layout, t: Table) -> Option<Vec<Stretch>> {
+    let out: Vec<Stretch> = []
+    for run in t.runs {
+        if run.from % l.record != 0 || run.bytes % l.record != 0 { return .None }
+        let end = least(run.bytes, if t.bytes > run.from { t.bytes - run.from } else { 0 })
+        let at: u64 = 0
+        while at < end {
+            let from = at
+            let to = at
+            while at < end && at - from < CHUNK {
+                let piece = least(PIECE, end - at)
+                if is_used(t.used, (run.from + at) / l.record, piece / l.record) {
+                    to = at + piece
+                } else if to == from || at + piece - to >= WORTH_SKIPPING {
+                    at += piece
+                    break
+                }
+                at += piece
+            }
+            if to > from { out.push(Stretch { record: (run.from + from) / l.record, disk: run.disk + from, bytes: to - from }) }
+        }
+    }
+    .Some(out)
+}
+
+/// Whether any of `count` records from `record` on is in use. Without the list, all may be.
+priv fn is_used(used: Vec<u8>, record: u64, count: u64) -> bool {
+    if used.len() == 0 { return true }
+    for i in record / 8..(record + count + 7) / 8 { if i >= used.len() || used[i] != 0 { return true } }
+    false
+}
+
+/// One thread's share: takes the next stretch until none is left.
+priv fn read_stretches(root: str, l: Layout, all: [Stretch], next: std.sync.Atomic<u64>, failed: std.sync.Atomic<bool>) -> Batch needs { Volume } {
+    let out = Batch {}
+    let h = Volume.open(root) ?? {
+        failed.store(true, .Release)
+        return out
+    }
+    let buf: Vec<u8> = Vec.filled(CHUNK, 0u8)
+    while !failed.load(.Relaxed) {
+        let i = next.fetch_add(1, .Relaxed)
+        if i >= all.len { break }
+        let s = all[i]
+        // Drives are read in whole sectors, and the table may end inside one.
+        let whole = (s.bytes + 4095) / 4096 * 4096
+        if !Volume.read(h, s.disk, mut buf.slice_mut(0, whole)) {
+            failed.store(true, .Release)
+            break
+        }
+        for r in 0..s.bytes / l.record {
+            let at = r * l.record
+            if std.bytes.load_u32_le(buf.view_of(), at) != FILE_MARK { continue }
+            if open_record(mut buf.slice_mut(0, whole), at, l.record) {
+                read_entry(buf.view_of(), at, (s.record + r).to_u32(), l, mut out)
+            } else {
+                out.unreadable += 1
+            }
+        }
+    }
+    Volume.close(h)
+    out
+}
+
+/// Puts the items of every thread together into one tree.
+priv fn build(root: str, move batches: Vec<Batch>, records: u64) -> Option<Scan> needs { Folders } {
+    let s = Scan { tree: Tree.new(root), drive: Folders.drive(root) }
+    let last = Batch {}
+    join_split(batches, mut last)
+    batches.push(move last)
+
+    // Folders by the folder they are in, as linked lists over one numbering of all folders.
+    let folders: Vec<(u64, u64)> = []
+    let next: Vec<u32> = []
+    let first: Vec<u32> = Vec.filled(records, NONE)
+    for b in 0..batches.len() {
+        for i in 0..batches[b].folders.len() {
+            let e = batches[b].folders[i]
+            let up = e.parent.to_u64()
+            if e.record == TOP_RECORD || up >= records { continue }
+            next.push(first[up])
+            first[up] = folders.len().to_u32()
+            folders.push((b, i))
+        }
+    }
+    let node_of: Vec<u32> = Vec.filled(records, NONE)
+    if TOP_RECORD.to_u64() >= records { return .None }
+    node_of[TOP_RECORD.to_u64()] = ROOT
+    let todo: Vec<u32> = [TOP_RECORD]
+    let at: u64 = 0
+    while at < todo.len() {
+        let up = todo[at].to_u64()
+        let f = first[up]
+        while f != NONE {
+            let (b, i) = folders[f.to_u64()]
+            let record = batches[b].folders[i].record
+            if record.to_u64() < records && node_of[record.to_u64()] == NONE {
+                node_of[record.to_u64()] = s.tree.link_item(node_of[up], batches[b].folders[i].name, .Dir, 0, 0)
+                todo.push(record)
+            }
+            f = next[f.to_u64()]
+        }
+        at += 1
+    }
+
+    let small_size: Vec<u64> = Vec.filled(s.tree.nodes.len(), 0u64)
+    let small_files: Vec<u64> = Vec.filled(s.tree.nodes.len(), 0u64)
+    for b in batches {
+        s.links += b.links
+        s.repeats += b.repeats
+        s.unreadable += b.unreadable
+        for e in b.big {
+            let up = place_of(node_of, e.parent) ?? { continue }
+            let _ = s.tree.link_item(up, e.name, .File, e.size, 1)
+            s.by_type[type_index(e.name)] += e.size
+        }
+        for e in b.small {
+            let up = place_of(node_of, e.parent) ?? { continue }
+            small_size[up.to_u64()] += e.size
+            small_files[up.to_u64()] += 1
+            s.by_type[e.kind] += e.size
+        }
+    }
+    for i in 0..small_files.len() {
+        if small_files[i] > 0 { let _ = s.tree.link_item(i.to_u32(), "small files", .SmallFiles, small_size[i], small_files[i]) }
+    }
+    s.tree.add_up()
+    .Some(s)
+}
+
+priv fn place_of(node_of: Vec<u32>, record: u32) -> Option<u32> {
+    if record.to_u64() >= node_of.len() || node_of[record.to_u64()] == NONE { .None } else { .Some(node_of[record.to_u64()]) }
+}
+
+/// Puts items that take several records back together.
+priv fn join_split(batches: Vec<Batch>, mut out: Batch) {
+    let place: Map<u32, u64> = Map.new<u32, u64>()
+    let whole: Vec<Entry> = []
+    for b in batches {
+        for e in b.split {
+            place.insert(e.record, whole.len())
+            whole.push(Entry { record: e.record, folder: e.folder, parent: e.parent, name: e.name.clone(), size: e.size })
+        }
+    }
+    for b in batches {
+        for e in b.rest {
+            let i = place.get(e.record) ?? { continue }
+            whole[i].size += e.size
+            if e.parent == NO_RECORD { continue }
+            if whole[i].parent == NO_RECORD {
+                whole[i].parent = e.parent
+                whole[i].name = e.name.clone()
+            } else {
+                out.repeats += 1
+            }
+        }
+    }
+    for e in whole {
+        if e.parent != NO_RECORD { add_entry(mut out, Entry { record: e.record, folder: e.folder, parent: e.parent, name: e.name.clone(), size: e.size }) }
+    }
+}

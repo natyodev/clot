@@ -1,0 +1,237 @@
+namespace clot
+
+/// How a made-up drive is laid out.
+@derive(Copy)
+priv struct Shape { sector: u64, cluster: u64, record: u64, listed: bool }
+
+/// The handle a test drive is opened with says which of these it is.
+priv const SHAPES: [Shape; 5] = [
+    Shape { sector: 512, cluster: 4096, record: 1024, listed: true },
+    Shape { sector: 4096, cluster: 4096, record: 4096, listed: true },
+    Shape { sector: 512, cluster: 16_384, record: 1024, listed: true },
+    Shape { sector: 512, cluster: 1024, record: 1024, listed: false },
+    Shape { sector: 512, cluster: 512, record: 1024, listed: true },
+]
+
+priv const RECORDS: u64 = 400
+
+priv fn put_at(mut b: Vec<u8>, at: u64, value: u64, width: u64) {
+    for i in 0..width { b[at + i] = ((value >> (i * 8)) & 255).to_u8() }
+}
+
+priv struct Attribute { kind: u32, body: Vec<u8>, outside: bool = false, named: bool = false }
+
+priv fn name_attr(parent: u64, name: str, space: u8) -> Attribute {
+    let text = std.bytes.of_str(name)
+    let body: Vec<u8> = Vec.filled(66 + text.len() * 2, 0u8)
+    put_at(mut body, 0, parent | 7 << 48, 8)
+    body[64] = text.len().to_u8()
+    body[65] = space
+    for i in 0..text.len() { body[66 + i * 2] = text[i] }
+    Attribute { kind: ATTR_NAME, body }
+}
+
+/// Contents on the drive. Each pair is a cluster and a count, and cluster 0 is a hole.
+priv fn data_attr(kind: u32, from: u64, bytes: u64, runs: Vec<(i64, u64)>) -> Attribute {
+    let body: Vec<u8> = Vec.filled(48, 0u8)
+    put_at(mut body, 0, from, 8)
+    put_at(mut body, 16, 64, 2)
+    put_at(mut body, 32, bytes, 8)
+    let last: i64 = 0
+    for (place, count) in runs {
+        body.push(if place == 0 { 0x03u8 } else { 0x43u8 })
+        for i in 0..3u64 { body.push(((count >> (i * 8)) & 255).to_u8()) }
+        if place != 0 {
+            let step = place - last
+            let raw = if step < 0 { (step + 4_294_967_296).to_u64() } else { step.to_u64() }
+            for i in 0..4u64 { body.push(((raw >> (i * 8)) & 255).to_u8()) }
+            last = place
+        }
+    }
+    body.push(0)
+    Attribute { kind, body, outside: true }
+}
+
+priv fn write_record(mut drive: Vec<u8>, at: u64, size: u64, flags: u64, base: u64, attrs: Vec<Attribute>) {
+    put_at(mut drive, at, FILE_MARK.to_u64(), 4)
+    put_at(mut drive, at + 4, 48, 2)
+    put_at(mut drive, at + 6, size / 512 + 1, 2)
+    put_at(mut drive, at + 20, 72, 2)
+    put_at(mut drive, at + 22, flags, 2)
+    put_at(mut drive, at + 32, base, 8)
+    let p = at + 72
+    for a in attrs {
+        let head: u64 = if a.outside { 16 } else { 24 }
+        let len = (head + a.body.len() + 7) / 8 * 8
+        put_at(mut drive, p, a.kind.to_u64(), 4)
+        put_at(mut drive, p + 4, len, 4)
+        drive[p + 8] = if a.outside { 1 } else { 0 }
+        drive[p + 9] = if a.named { 4 } else { 0 }
+        if !a.outside {
+            put_at(mut drive, p + 16, a.body.len(), 4)
+            put_at(mut drive, p + 20, head, 2)
+        }
+        for i in 0..a.body.len() { drive[p + head + i] = a.body[i] }
+        p += len
+    }
+    put_at(mut drive, p, 0xFFFF_FFFF, 4)
+    // The check marks: the end of every piece moves to the list and is replaced by the mark.
+    put_at(mut drive, at + 48, 0xBEEF, 2)
+    for i in 1..size / 512 + 1 {
+        let end = at + i * 512 - 2
+        drive[at + 48 + i * 2] = drive[end]
+        drive[at + 49 + i * 2] = drive[end + 1]
+        put_at(mut drive, end, 0xBEEF, 2)
+    }
+}
+
+/// Where the two parts of the table and the list of used records are.
+@derive(Copy)
+priv struct Places { first: u64, second: u64, bits: u64, record: u64 }
+
+priv fn Places.put(p: Places, mut drive: Vec<u8>, n: u64, flags: u64, base: u64, attrs: Vec<Attribute>) {
+    let at = if n < RECORDS / 2 { p.first + n * p.record } else { p.second + (n - RECORDS / 2) * p.record }
+    write_record(mut drive, at, p.record, flags, base, attrs)
+    let was = drive[p.bits + n / 8].to_u64()
+    put_at(mut drive, p.bits + n / 8, was | 1 << (n % 8), 1)
+}
+
+/// `Users` with a sparse disk image of 300 clusters, a file with two names, a film kept in three
+/// records, a junction, a deleted file and a half-written record. The table is in two parts.
+priv fn make_volume(shape: Shape) -> Vec<u8> {
+    let c = shape.cluster
+    let half = (RECORDS / 2 * shape.record + c - 1) / c
+    let first: u64 = 4096 / c + 2
+    let second = first + half + 3
+    let bits = second + half + 3
+    let drive: Vec<u8> = Vec.filled((bits + 2) * c + 8192, 0u8)
+    put_at(mut drive, 3, 0x2020_2020_5346_544E, 8)
+    put_at(mut drive, 11, shape.sector, 2)
+    drive[13] = (c / shape.sector).to_u8()
+    put_at(mut drive, 48, first, 8)
+    drive[64] = if shape.record >= c { (shape.record / c).to_u8() } else if shape.record == 1024 { 246 } else { 244 }
+    let bytes = RECORDS * shape.record
+    let runs: Vec<(i64, u64)> = [(first.to_i64(), half), (second.to_i64(), half)]
+    let p = Places { first: first * c, second: second * c, bits: bits * c, record: shape.record }
+    p.put(mut drive, 0, 1, 0, [name_attr(5, "$$MFT", 3), data_attr(ATTR_DATA, 0, bytes, runs), data_attr(ATTR_BITMAP, 0, RECORDS / 8, [(bits.to_i64(), 1)])])
+    p.put(mut drive, 5, 3, 0, [name_attr(5, ".", 3)])
+    p.put(mut drive, 20, 3, 0, [name_attr(5, "Users", 3)])
+    p.put(mut drive, 21, 1, 0, [name_attr(20, "disk.vhdx", 1), data_attr(ATTR_DATA, 0, 1 << 39, [(9000, 200), (0, 134_000), (500, 100)])])
+    p.put(mut drive, 22, 1, 0, [name_attr(20, "SETUP~1.EXE", 2), name_attr(20, "setup.exe", 1), name_attr(5, "again.exe", 1), data_attr(ATTR_DATA, 0, 900, [(77, 1)])])
+    p.put(mut drive, 23, 1, 0, [Attribute { kind: ATTR_LIST, body: [0u8 for _ in 0..32] }, name_attr(20, "film.mp4", 1)])
+    p.put(mut drive, 24, 1, 23 | 1 << 48, [data_attr(ATTR_DATA, 0, 0, [(4000, 600)])])
+    p.put(mut drive, 300, 1, 23 | 1 << 48, [data_attr(ATTR_DATA, 600, 0, [(4700, 50)])])
+    p.put(mut drive, 25, 3, 0, [name_attr(5, "Old", 3), Attribute { kind: ATTR_REPARSE, body: [3u8, 0, 0, 0xA0, 0, 0, 0, 0] }])
+    p.put(mut drive, 26, 0, 0, [name_attr(20, "deleted.zip", 1), data_attr(ATTR_DATA, 0, 9, [(1, 5000)])])
+    p.put(mut drive, 350, 1, 0, [name_attr(20, "note.txt", 3), Attribute { kind: ATTR_DATA, body: [65u8, 66] }])
+    p.put(mut drive, 351, 1, 0, [name_attr(20, "torn.zip", 3)])
+    let torn = second * c + 151 * shape.record + 510
+    drive[torn] = drive[torn] ^ 1
+    if !shape.listed { for i in 0..RECORDS / 8 { drive[bits * c + i] = 0 } }
+    drive
+}
+
+/// Drives kept in files called `/0`, `/1` and so on, one for each of `SHAPES`.
+priv layer TestVolumes: Volume needs { std.sys.Fs } {
+    fn open(root: str) -> Option<u64> {
+        for i in 0..SHAPES.len() { if root.starts_with(["C", "D", "E", "F", "G"][i]) { return .Some(i) } }
+        .None
+    }
+    fn read(handle: u64, at: u64, mut buf: [u8]) -> bool {
+        let sector = SHAPES[handle].sector
+        let drive = try { std.sys.Fs.read("/$handle")? } catch { std.sys.IoError { .. } => return false }
+        if at % sector != 0 || buf.len % sector != 0 || at + buf.len > drive.len() { return false }
+        for i in 0..buf.len { buf[i] = drive[at + i] }
+        true
+    }
+    fn close(_handle: u64) {}
+}
+
+/// Scans one of the drives and checks it against what `make_volume` put there.
+priv fn check_drive(root: str, shape: Shape) needs { Volume, Folders, std.tasks.Tasks } {
+    let .Some(s) = Scan.of_drive(root) else {
+        assert root == "a drive that can be read"
+        return
+    }
+    let c = shape.cluster
+    let table = (RECORDS / 2 * shape.record + c - 1) / c * 2 * c
+    assert s.tree.nodes[0].size == table + (300 + 1 + 650) * c
+    assert s.tree.nodes[0].files == 5
+    assert s.links == 1
+    assert s.repeats == 1
+    assert s.unreadable == 1
+    let sum: u64 = 0
+    for bytes in s.by_type { sum += bytes }
+    assert sum == s.tree.nodes[0].size
+    assert s.by_type[0] == 650 * c
+}
+
+test "a common drive with 512-byte sectors is read" {
+    provide { std.sys.MemFs, PlainFolders, TestVolumes, std.tasks.PoolTasks } {
+        std.sys.Fs.write("/0", make_volume(SHAPES[0]))?
+        check_drive("C:\\", SHAPES[0])
+    }
+}
+
+test "a drive with 4096-byte sectors and records is read" {
+    provide { std.sys.MemFs, PlainFolders, TestVolumes, std.tasks.PoolTasks } {
+        std.sys.Fs.write("/1", make_volume(SHAPES[1]))?
+        check_drive("D:\\", SHAPES[1])
+    }
+}
+
+test "a drive with big clusters is read" {
+    provide { std.sys.MemFs, PlainFolders, TestVolumes, std.tasks.PoolTasks } {
+        std.sys.Fs.write("/2", make_volume(SHAPES[2]))?
+        check_drive("E:\\", SHAPES[2])
+    }
+}
+
+test "a drive with clusters smaller than a record is read" {
+    provide { std.sys.MemFs, PlainFolders, TestVolumes, std.tasks.PoolTasks } {
+        std.sys.Fs.write("/4", make_volume(SHAPES[4]))?
+        check_drive("G:\\", SHAPES[4])
+    }
+}
+
+test "a table without a list of used records is read whole" {
+    provide { std.sys.MemFs, PlainFolders, TestVolumes, std.tasks.PoolTasks } {
+        std.sys.Fs.write("/3", make_volume(SHAPES[3]))?
+        // An all-zero list claims nothing is in use, so nothing but the top folder is there.
+        let .Some(s) = Scan.of_drive("F:\\") else {
+            assert false
+            return
+        }
+        assert s.tree.nodes.len() == 1
+        assert is_used([], 5, 64)
+    }
+}
+
+test "drives that cannot be read this way are refused, not guessed" {
+    provide { std.sys.MemFs, PlainFolders, TestVolumes, std.tasks.PoolTasks } {
+        std.sys.Fs.write("/0", make_volume(SHAPES[0]))?
+        assert Scan.of_drive("Z:\\") is .None
+        assert Scan.of_drive("C:\\Users") is .None
+    }
+    let boot: Vec<u8> = Vec.filled(512, 0u8)
+    assert read_layout(boot.view_of()) is .None
+    put_at(mut boot, 3, 0x2020_2020_5346_544E, 8)
+    assert read_layout(boot.view_of()) is .None
+}
+
+test "random bytes never pass for a drive or trap" {
+    let seed: u64 = 1
+    for _ in 0..400u64 {
+        let buf: Vec<u8> = []
+        for _ in 0..1024u64 {
+            seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
+            buf.push((seed >> 16 & 255).to_u8())
+        }
+        put_at(mut buf, 0, FILE_MARK.to_u64(), 4)
+        put_at(mut buf, 20, 72, 2)
+        put_at(mut buf, 22, 1, 2)
+        for i in 0..6u64 { put_at(mut buf, 72 + i * 150, [0x30u64, 0x80, 0x20, 0xC0, 0x80, 0x30][i], 4); put_at(mut buf, 76 + i * 150, 150, 4) }
+        let out = Batch {}
+        read_entry(buf.view_of(), 0, 9, Layout { sector: 512, cluster: 4096, record: 1024, table: 0 }, mut out)
+    }
+}
