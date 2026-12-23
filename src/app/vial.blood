@@ -1,6 +1,9 @@
-/// A glass tube of blood: how far a scan is, and how full a drive is.
+/// The glass tube that fills with blood while a scan runs.
 namespace clot
 
+pub const VIAL_H: f32 = 34.0
+/// Room under the tube for its scale.
+priv const SCALE_H: f32 = 14.0
 /// How far the leading end of the blood slopes.
 priv const TONGUE: f32 = 30.0
 
@@ -14,55 +17,63 @@ pub enum Fill {
 }
 
 /// How deep the blood is at `x`, in a tube `w` by `h`, `t` seconds in.
-pub fn depth_at(fill: Fill, x: f32, w: f32, h: f32, t: f32) -> f32 {
+pub fn depth_at(level: Fill, x: f32, w: f32, h: f32, t: f32) -> f32 {
     let wave = 2.6 * std.f32.sin(x * 0.047 - t * 4.2) + 1.7 * std.f32.sin(x * 0.019 + t * 2.7)
-    match fill {
-        .Level(level) => {
-            let behind = level * w - x
+    match level {
+        .Level(share) => {
+            let behind = share * w - x
             if behind <= 0.0 { return 0.0 }
             let slope = 1.0 - ui.clamp01(behind / TONGUE)
-            (h * 0.82 + wave) * std.f32.sqrt(1.0 - slope * slope)
+            (h * 0.78 + wave) * std.f32.sqrt(1.0 - slope * slope)
         }
         .Slosh => h * (0.48 + 0.3 * std.f32.sin(t * 1.9) * std.f32.cos(x / w * std.f32.PI)) + wave
     }
 }
 
-/// Draws the tube with `label` in its middle. `t` is the time in seconds that moves the blood;
-/// `.None` leaves it still.
-pub fn draw_vial(mut v: ui.View<Msg>, key: str, w: f32, h: f32, fill: Fill, t: Option<f32>, label: str) {
+/// Draws the tube and the scale under it, `t` seconds in.
+pub fn draw_vial(mut v: ui.View<Msg>, key: str, w: f32, h: f32, level: Fill, t: f32) {
     let size = ui.Box { w: .Fixed(w), h: .Fixed(h) }
-    let now = t ?? 0.0
-    let glass = v.style(ui.Style { bg: .Some(rgb(0x140306)), radius: h / 2.0, clip_children: true })
-    v.stack(key, ui.Box { style: glass, ..size }) { mut v =>
-        v.col("blood", size) { mut v =>
-            let slices: Vec<ui.engine.TriInst> = []
-            push_blood(mut slices, fill, w, h, now + 1.7, 3.0, rgb(0x8a0c17), rgb(0x4a050b))
-            push_blood(mut slices, fill, w, h, now, 0.0, rgb(0xf02a34), rgb(0x86080f))
-            v.tris(slices)
-        }
-        if t is .Some(_) { draw_bubbles(fill, w, h, now, mut v) }
-        v.col("glass", size) { mut v =>
-            for i in 1..20u64 {
-                let tall: f32 = if i % 2 == 0 { h * 0.24 } else { h * 0.14 }
-                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(w * i.to_f32() / 20.0, h - tall, 1.0, tall), fill: ui.Color.from_rgb(0xffd8d2, 0.28) })
+    v.col(key, ui.Box { w: .Fixed(w), h: .Fixed(h + SCALE_H) }) { mut v =>
+        v.stack("tube", ui.Box { style: v.style(ui.Style { bg: .Some(rgb(0x120d0e)), radius: 2.0, clip_children: true }), ..size }) { mut v =>
+            v.col("blood", size) { mut v =>
+                let slices: Vec<ui.engine.TriInst> = []
+                push_blood(mut slices, level, w, h, t + 1.7, 3.0, rgb(0x6e0a13), rgb(0x3d050a))
+                push_blood(mut slices, level, w, h, t, 0.0, rgb(0xd41522), rgb(0x6e0810))
+                push_surface(mut slices, level, w, h, t)
+                v.tris(slices)
             }
-            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(h * 0.4, h * 0.11, w - h * 0.8, h * 0.13), fill: ui.Color.from_rgb(0xffb8b0, 0.14), radius: h * 0.065 })
-            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, w, h), fill: ui.Color.clear(), radius: h / 2.0, border_w: 1.5, border_color: ui.Color.from_rgb(0xff9a92, 0.55) })
+            draw_bubbles(level, w, h, t, mut v)
+            v.col("glass", size) { mut v =>
+                for i in 1..40u64 {
+                    let tall: f32 = if i % 10 == 0 { h } else if i % 2 == 0 { 7.0 } else { 4.0 }
+                    fill(mut v, ui.Rect.new(w * i.to_f32() / 40.0, h - tall, 1.0, tall), ui.Color.from_rgb(0xffe4e0, if i % 10 == 0 { 0.16 } else { 0.3 }))
+                }
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, w, h), fill: ui.Color.clear(), radius: 2.0, border_w: 1.0, border_color: rgb(0x7a6467) })
+            }
         }
-        v.row("label", ui.Box { align: .Center, justify: .Center, ..size }) { mut v =>
-            plate(mut v, "plate", label, 0.5, v.style(ui.Style { color: .Some(rgb(0xffffff)), font: ui.Font.sized(h * 0.42, ui.FACE_BOLD) }))
+        draw_scale(level, w, mut v)
+    }
+}
+
+/// The numbers under the tube, only when they mean something.
+priv fn draw_scale(level: Fill, w: f32, mut v: ui.View<Msg>) {
+    v.col("scale", ui.Box { w: .Fixed(w), h: .Fixed(SCALE_H) }) { mut v =>
+        let .Level(_) = level else { return }
+        for i in 0..=4u64 {
+            let wide: f32 = 30.0
+            let align = if i == 0 { ui.TextAlign.Left } else if i == 4 { ui.TextAlign.Right } else { ui.TextAlign.Center }
+            let x = if i == 0 { 0.0 } else if i == 4 { w - wide } else { w * i.to_f32() / 4.0 - wide / 2.0 }
+            put_words(mut v, "${i * 25}", ui.Rect.new(x, 2.0, wide, 12.0), ui.Font.aligned(9.5, ui.FACE_MONO, align), INK_MUTED)
         }
     }
 }
 
-priv fn push_blood(mut out: Vec<ui.engine.TriInst>, fill: Fill, w: f32, h: f32, t: f32, higher: f32, top: ui.Color, low: ui.Color) {
+priv fn push_blood(mut out: Vec<ui.engine.TriInst>, level: Fill, w: f32, h: f32, t: f32, higher: f32, top: ui.Color, low: ui.Color) {
     let x: f32 = 0.0
-    let deep = depth_at(fill, 0.0, w, h, t)
-    let wide = std.num.max<f32>(4.0, w / 160.0)
+    let deep = depth_at(level, 0.0, w, h, t)
     while x < w {
-        // Finer where the end curves down.
-        let step: f32 = if fill is .Level(level) && level * w - x < TONGUE + wide { 2.0 } else { wide }
-        let next = depth_at(fill, x + step, w, h, t)
+        let step = step_at(level, x, w)
+        let next = depth_at(level, x + step, w, h, t)
         if deep > 0.0 || next > 0.0 {
             let rise: f32 = if deep > higher && next > higher { higher } else { 0.0 }
             push_slice(mut out, x, step, (h - deep - rise, h - next - rise), (h, h), top, low)
@@ -72,44 +83,47 @@ priv fn push_blood(mut out: Vec<ui.engine.TriInst>, fill: Fill, w: f32, h: f32, 
     }
 }
 
-/// Bubbles that rise from the bottom of the tube and are gone at the surface.
-priv fn draw_bubbles(fill: Fill, w: f32, h: f32, t: f32, mut v: ui.View<Msg>) {
+/// The bright line where the light catches the surface.
+priv fn push_surface(mut out: Vec<ui.engine.TriInst>, level: Fill, w: f32, h: f32, t: f32) {
+    let x: f32 = 0.0
+    let deep = depth_at(level, 0.0, w, h, t)
+    while x < w {
+        let step = step_at(level, x, w)
+        let next = depth_at(level, x + step, w, h, t)
+        if deep > 1.5 && next > 1.5 { push_slice(mut out, x, step, (h - deep, h - next), (h - deep + 1.5, h - next + 1.5), rgb(0xff6a62), rgb(0xff4a48)) }
+        deep = next
+        x += step
+    }
+}
+
+/// How wide a slice of blood is: finer where the end curves down.
+priv fn step_at(level: Fill, x: f32, w: f32) -> f32 {
+    let wide = std.num.max<f32>(4.0, w / 160.0)
+    if level is .Level(share) && share * w - x < TONGUE + wide { 1.0 } else { wide }
+}
+
+/// Bubbles that rise and are gone at the surface, and specks thrown ahead of the leading end.
+priv fn draw_bubbles(level: Fill, w: f32, h: f32, t: f32, mut v: ui.View<Msg>) {
     v.canvas("bubbles", ui.Size { w, h }) { mut c, _ =>
         let r = std.rand.seeded(11)
         for _ in 0..34u64 {
             let x = r.below(1000).to_f32() / 1000.0 * w
-            let speed = 0.35 + r.below(50).to_f32() / 100.0
-            let turns = t * speed + r.below(100).to_f32() / 100.0
+            let turns = t * (0.35 + r.below(50).to_f32() / 100.0) + r.below(100).to_f32() / 100.0
             let up = turns - std.f32.floor(turns)
-            let half = 1.2 + r.below(26).to_f32() / 10.0
-            let deep = depth_at(fill, x, w, h, t) - half * 2.0
+            let half = 0.9 + r.below(20).to_f32() / 10.0
+            let deep = depth_at(level, x, w, h, t) - half * 2.0
             if deep < 6.0 { continue }
             let at = ui.canvas.Pt.new(x + std.f32.sin(turns * 9.0) * 2.0, h - half - up * deep)
-            c.arc(at, half, 0.0, ui.motion.TAU, ui.canvas.StrokeStyle { width: 1.1, ink: ui.Color.from_rgb(0xffc4bc, 0.75 - up * 0.35) })
+            c.arc(at, half, 0.0, ui.motion.TAU, ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color.from_rgb(0xffb4ac, 0.7 - up * 0.4) })
         }
-    }
-    v.decorative()
-}
-
-/// Blood leaking from the underside of a tube `w` wide: it swells, lets go and falls `far`.
-pub fn draw_leaks(mut v: ui.View<Msg>, w: f32, far: f32, t: f32) {
-    v.canvas("leaks", ui.Size { w, h: far }) { mut c, _ =>
-        let r = std.rand.seeded(5)
+        let .Level(share) = level else { return }
         for _ in 0..9u64 {
-            let x = 30.0 + r.below(1000).to_f32() / 1000.0 * (w - 60.0)
-            let turns = t * (0.3 + r.below(30).to_f32() / 100.0) + r.below(100).to_f32() / 100.0
-            let at = turns - std.f32.floor(turns)
-            let ink = rgb(0xd0131f)
-            let round = ui.canvas.StrokeStyle { width: 4.0, ink, caps: ui.CAP_ROUND }
-            if at < 0.6 {
-                c.line(ui.canvas.Pt.new(x, -2.0), ui.canvas.Pt.new(x, at / 0.6 * far * 0.45), round)
-            } else {
-                let fall = (at - 0.6) / 0.4
-                let y = far * (0.45 + fall * fall * 0.7)
-                c.set_alpha(1.0 - fall * 0.6)
-                c.line(ui.canvas.Pt.new(x, y - 3.0), ui.canvas.Pt.new(x, y), round)
-                c.set_alpha(1.0)
-            }
+            let turns = t * (0.8 + r.below(60).to_f32() / 100.0) + r.below(100).to_f32() / 100.0
+            let far = turns - std.f32.floor(turns)
+            let (reach, high) = (18.0 + r.below(50).to_f32(), h * (0.3 + r.below(45).to_f32() / 100.0))
+            let x = share * w - 8.0 + far * reach
+            let y = h - 4.0 * high * far * (1.0 - far) - h * 0.3 * (1.0 - far)
+            c.line(ui.canvas.Pt.new(x, y), ui.canvas.Pt.new(x + 0.5, y), ui.canvas.StrokeStyle { width: 2.0 + r.below(25).to_f32() / 10.0, ink: rgb(0xe01a26), caps: ui.CAP_ROUND })
         }
     }
     v.decorative()

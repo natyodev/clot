@@ -1,25 +1,32 @@
-/// The blood: colors, and the drips, drops and splatter painted around the window.
+/// The look: near-black surfaces, hairlines and one red, plus the few things that bleed.
 namespace clot
 
 pub fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
 
-pub const INK: u32 = 0xffece6
-pub const INK_MUTED: u32 = 0xd9a19b
+pub const INK: u32 = 0xe9e3e1
+pub const INK_MUTED: u32 = 0x948a89
 pub const BLOOD: u32 = 0xc8101e
-pub const BLOOD_BRIGHT: u32 = 0xff3a40
+pub const BLOOD_BRIGHT: u32 = 0xf02a34
 pub const BLOOD_DARK: u32 = 0x5c060d
-pub const NIGHT: u32 = 0x0a0203
-pub const PANEL: u32 = 0x1c0508
-pub const EDGE_LINE: u32 = 0x7d1620
+pub const NIGHT: u32 = 0x0a0809
+/// What is under the pointer, and the chosen row of a list.
+pub const RAISED: u32 = 0x1b1516
+pub const CHOSEN: u32 = 0x2a1013
+/// Lines between things.
+pub const RULE: u32 = 0x2c2426
+
+/// About how wide one letter is, as a share of the font size, for cutting long names.
+pub const LETTER: f32 = 0.56
+pub const MONO_LETTER: f32 = 0.6
 
 /// Any two stay apart for color-blind eyes too: bone for programs, blood for the rest.
 pub fn type_color(t: FileType) -> ui.Color {
     rgb(match t {
         .Video => 0x9a48d0
         .Image => 0x1c9a76
-        .Archive => 0xee9f28
+        .Archive => 0xe6971f
         .Code => 0x5ab8f8
-        .Program => 0xeadcc8
+        .Program => 0xd8cfc4
         .Other => 0xb81c2c
     })
 }
@@ -28,23 +35,35 @@ pub fn type_color(t: FileType) -> ui.Color {
 pub fn type_ink(t: FileType) -> ui.Color {
     rgb(match t {
         .Video | .Other => 0xffffff
-        .Image | .Archive | .Code | .Program => 0x140305
+        .Image | .Archive | .Code | .Program => 0x0a0809
     })
 }
 
 /// The entry that stands for a folder's small files, of every type.
-pub fn small_color() -> ui.Color { rgb(0x4d2227) }
+pub fn small_color() -> ui.Color { rgb(0x413a3c) }
 
-/// Clotted reds, a little fresher the deeper a folder is.
+/// Open folders stay dark so the files in them stand out.
 pub fn folder_color(depth: u64) -> ui.Color {
-    rgb(if depth == 0 { 0x2b070b } else if depth % 3 == 1 { 0x3d0b11 } else if depth % 3 == 2 { 0x501018 } else { 0x340910 })
+    rgb(if depth % 3 == 0 { 0x171213 } else if depth % 3 == 1 { 0x1f191a } else { 0x272021 })
 }
 
-/// A smooth color from corner to corner. The corners go clockwise from the top left.
-pub fn push_shade(mut out: Vec<ui.engine.TriInst>, at: ui.Rect, corners: [ui.Color; 4]) {
-    let (r, b) = (at.right(), at.bottom())
-    out.push(ui.engine.tri_inst(at.x, at.y, r, at.y, r, b, corners[0], corners[1], corners[2], 1.0, ui.engine.NO_CLIP, ui.engine.TRI_SHARP_CA))
-    out.push(ui.engine.tri_inst(at.x, at.y, r, b, at.x, b, corners[0], corners[2], corners[3], 1.0, ui.engine.NO_CLIP, ui.engine.TRI_SHARP_AB))
+/// A style for text of one size and color.
+pub fn words(mut v: ui.View<Msg>, size: f32, face: u8, ink: u32) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(rgb(ink)) })
+}
+
+/// Paints one line of text.
+pub fn put_words(mut v: ui.View<Msg>, text: str, at: ui.Rect, font: ui.Font, ink: u32) {
+    let _ = v.paint_text(text, ui.PaintText { at, color: rgb(ink), font })
+}
+
+pub fn fill(mut v: ui.View<Msg>, at: ui.Rect, color: ui.Color) {
+    let _ = v.paint_rect(ui.PaintRect { at, fill: color })
+}
+
+/// A hairline across the window.
+pub fn rule(mut v: ui.View<Msg>, key: str) {
+    v.rect(key, ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(rgb(RULE)) }) })
 }
 
 /// One upright slice of liquid between two points of its edge. Slices side by side show no seam.
@@ -60,21 +79,6 @@ pub fn push_slice(mut out: Vec<ui.engine.TriInst>, x: f32, wide: f32, top: (f32,
 @derive(Copy)
 pub struct Drip { pub x: f32, pub half: f32, pub long: f32 }
 
-/// Drips along `width` points, the same ones for the same `seed`.
-pub fn drips(width: f32, longest: f32, seed: u64) -> Vec<Drip> {
-    let r = std.rand.seeded(seed)
-    let out: Vec<Drip> = []
-    let x: f32 = 12.0
-    while x < width - 8.0 {
-        let half = 2.5 + r.below(30).to_f32() / 10.0
-        // Squared, so most stay short and a few run far.
-        let far = r.below(100).to_f32() / 100.0
-        out.push(Drip { x, half, long: half * 2.0 + 4.0 + far * far * longest })
-        x += half * 2.0 + 14.0 + r.below(46).to_f32()
-    }
-    out
-}
-
 /// How far down the blood reaches at `x`: round at the tip, and curved into the edge above.
 priv fn drip_depth(d: Drip, x: f32) -> f32 {
     let off = (x - d.x).abs()
@@ -84,77 +88,22 @@ priv fn drip_depth(d: Drip, x: f32) -> f32 {
     if left <= 0.0 { 0.0 } else { bend - std.f32.sqrt(bend * bend - left * left) }
 }
 
-/// Hangs `runs` from the top of the open group, below a band of blood `base` points thick.
-pub fn paint_drips(mut v: ui.View<Msg>, width: f32, base: f32, runs: Vec<Drip>) {
+/// A line of blood `width` long and `base` thick at the top of the open group, with `runs` hanging from it.
+pub fn paint_drips(mut v: ui.View<Msg>, width: f32, base: f32, runs: [Drip]) {
     let slices: Vec<ui.engine.TriInst> = []
-    let step: f32 = 1.5
-    let near: u64 = 0
+    let step: f32 = 0.5
     let x: f32 = 0.0
-    let last = base + deepest(runs, mut near, 0.0)
-    // The straight stretch being passed, drawn as one slice: a window can only show so many.
-    let flat_from: f32 = 0.0
     while x < width {
-        let next = base + deepest(runs, mut near, x + step)
-        if last > base || next > base {
-            if x > flat_from { push_run(mut slices, flat_from, x - flat_from, base, base) }
-            push_run(mut slices, x, step, last, next)
-            flat_from = x + step
-        }
-        last = next
+        push_slice(mut slices, x, step, (0.0, 0.0), (base + deepest(runs, x), base + deepest(runs, x + step)), rgb(BLOOD), rgb(BLOOD))
         x += step
     }
-    if width > flat_from { push_run(mut slices, flat_from, width - flat_from, base, base) }
     v.tris(slices)
 }
 
-/// A slice of the blood on top, brighter the further it has run.
-priv fn push_run(mut out: Vec<ui.engine.TriInst>, x: f32, wide: f32, from: f32, to: f32) {
-    let fresh = ui.clamp01(std.num.max<f32>(from, to) / 60.0)
-    push_slice(mut out, x, wide, (0.0, 0.0), (from, to), rgb(0x74080f), ui.Color.mix_srgb(rgb(0x9c0c17), rgb(0xe01523), fresh))
-}
-
-/// `near` is the first drip that can still reach `x`; it only moves on as `x` does.
-priv fn deepest(runs: Vec<Drip>, mut near: u64, x: f32) -> f32 {
-    while near < runs.len() && runs[near].x + 16.0 < x { near += 1 }
+priv fn deepest(runs: [Drip], x: f32) -> f32 {
     let out: f32 = 0.0
-    for i in near..runs.len() {
-        if runs[i].x - 16.0 > x { break }
-        out = std.num.max<f32>(out, drip_depth(runs[i], x))
-    }
+    for d in runs { out = std.num.max<f32>(out, drip_depth(d, x)) }
     out
-}
-
-/// Wet light on each drip. Goes in a group over the one that holds the drips.
-pub fn paint_shine(mut v: ui.View<Msg>, base: f32, runs: Vec<Drip>) {
-    for d in runs {
-        let tall = d.long - d.half * 2.0
-        if tall < 3.0 { continue }
-        let w = std.num.max<f32>(1.2, d.half * 0.4)
-        let at = ui.Rect.new(d.x - d.half * 0.5, base + 2.0, w, tall)
-        let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.from_rgb(0xffb0a8, 0.4), radius: w / 2.0 })
-        let dot = d.half * 0.55
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(d.x - d.half * 0.5, base + d.long - d.half * 1.5, dot, dot), fill: ui.Color.from_rgb(0xffe0da, 0.75), radius: dot / 2.0 })
-    }
-}
-
-/// Dried spots of blood scattered over `area`.
-pub fn paint_splatter(mut v: ui.View<Msg>, area: ui.Rect, seed: u64) {
-    let r = std.rand.seeded(seed)
-    for _ in 0..7u64 {
-        let x = area.x + r.below(1000).to_f32() / 1000.0 * area.w
-        let y = area.y + r.below(1000).to_f32() / 1000.0 * area.h
-        let core = 5.0 + r.below(16).to_f32()
-        spot(mut v, x, y, core)
-        for _ in 0..14u64 {
-            let turn = r.below(628).to_f32() / 100.0
-            let away = core * (1.0 + r.below(300).to_f32() / 100.0)
-            spot(mut v, x + std.f32.cos(turn) * away, y + std.f32.sin(turn) * away, 0.7 + core * r.below(26).to_f32() / 100.0)
-        }
-    }
-}
-
-priv fn spot(mut v: ui.View<Msg>, x: f32, y: f32, half: f32) {
-    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - half, y - half, half * 2.0, half * 2.0), fill: ui.Color.from_rgb(0x7a0a14, 0.3), radius: half })
 }
 
 /// A drop `tall` high whose tip is at `x`, `y`: thin at the top, round below, lit from the left.
@@ -166,17 +115,10 @@ pub fn push_drop(mut out: Vec<ui.engine.TriInst>, x: f32, y: f32, tall: f32) {
         let turn = i.to_f32() / rows.to_f32() * std.f32.PI
         let half = std.f32.sin(turn) * std.f32.pow(std.f32.sin(turn / 2.0), 1.7) * tall * 0.42
         let low = (1.0 - std.f32.cos(turn)) / 2.0
-        let (lit, dark) = (ui.Color.mix_srgb(rgb(0xff5a58), rgb(0xd01420), low), ui.Color.mix_srgb(rgb(0xd01420), rgb(0x5c060d), low))
-        let (top, bottom) = (y + above.1 * tall, y + low * tall)
+        let (lit, dark) = (ui.Color.mix_srgb(rgb(0xe8202c), rgb(BLOOD), low), ui.Color.mix_srgb(rgb(BLOOD), rgb(BLOOD_DARK), low))
+        let (top, bottom) = (y + above.1 * tall, y + low * tall + 0.3)
         out.push(ui.engine.tri_inst(x - above.0, top, x + above.0, top, x + half, bottom, lit, dark, dark, 1.0, ui.engine.NO_CLIP, ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_CA))
         out.push(ui.engine.tri_inst(x - above.0, top, x + half, bottom, x - half, bottom, lit, dark, lit, 1.0, ui.engine.NO_CLIP, ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC))
         above = (half, low)
-    }
-}
-
-/// `text` on a dark plate, readable over anything.
-pub fn plate(mut v: ui.View<Msg>, key: str, text: str, dark: f32, style: ui.StyleId) {
-    v.row(key, ui.Box { w: .Hug, h: .Hug, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x120305, dark)), radius: 7.0, pad: ui.Insets.xy(8.0, 1.0) }) }) { mut v =>
-        v.text_box("text", text, .Hug, .Hug, style)
     }
 }
