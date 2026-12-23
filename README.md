@@ -2,7 +2,7 @@
 
 Clot finds what is blocking your drive. It shows what is filling a disk and lets you safely move it to the Recycle Bin.
 
-It is a native desktop app written in [Blood](https://github.com/anomalyco/blood), for Windows and Mac. It is at an early stage: today it maps what fills your main Windows drive, or any folder you choose. On Windows, a right-click on an item opens a menu that can move it to the Recycle Bin. Clot always asks first, and never deletes anything itself.
+It is a native desktop app written in [Blood](https://github.com/anomalyco/blood), for Windows and Mac. It is at an early stage: today it maps what fills your main Windows drive, or any folder you choose. On Windows, a right-click on an item opens a menu that can move it to the Recycle Bin, or start the uninstaller of the app or game it belongs to. Clot always asks first, and never deletes anything itself.
 
 ## Build and test
 
@@ -20,10 +20,10 @@ On Windows, link that build with `/subsystem:windows /entry:mainCRTStartup`, or 
 ## Where things are
 
 - `src/main.blood` starts Clot: it opens the window or runs `--list`.
-- `src/core/` is shared by every system: scanning, the folder tree, the biggest apps and folders, file types and sizes, and what may go to the Recycle Bin.
+- `src/core/` is shared by every system: scanning, the folder tree, the biggest apps and folders, file types and sizes, what may go to the Recycle Bin, and which app an item belongs to.
 - `src/app/` is the window, also shared by every system.
 - `assets/clot.ico` is the icon. On Windows it has to be linked in as icon number 1.
-- `src/windows/` is only for Windows: listing folders quickly, reading an NTFS drive's file table, right-clicks, File Explorer and the Recycle Bin.
+- `src/windows/` is only for Windows: listing folders quickly, reading an NTFS drive's file table, right-clicks, File Explorer, the Recycle Bin and uninstallers.
 
 Code that only a Mac needs will go in `src/mac/`. There is none yet.
 
