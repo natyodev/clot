@@ -1,0 +1,44 @@
+namespace clot
+
+priv shareable extern service MacEvents {
+    @target(os = "macos")
+    priv fn next(app: MacObject, ask: MacRequest, kinds: u64, until: Option<MacObject>, mode: MacObject, take: bool) -> Option<MacObject> = "objc_msgSend";
+    @target(os = "macos")
+    priv fn kind(event: MacObject, ask: MacRequest) -> u64 = "objc_msgSend";
+    @target(os = "macos")
+    priv fn letters(event: MacObject, ask: MacRequest) -> Option<MacObject> = "objc_msgSend";
+}
+
+priv const RIGHT_DOWN_EVENT: u64 = 3
+
+/// Sends macOS a right-click and says what the window would get: a letter, a place and a letter.
+priv fn passed_on() -> str needs { MacClicks, MacKit, MacEvents } {
+    in_pool<str>(|| -> str {
+        if std.os.target() is .MacOs {
+            let .Some(app) = MacClicks.app(mac_class("NSApplication"), ask("sharedApplication")) else { return "no app" }
+            let .Some(click) = MacClicks.mouse_event(mac_class("NSEvent"), ask("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:"), RIGHT_DOWN_EVENT, 30.0, 40.0, 0, 1.0, 0, .None, 0, 1, 1.0) else { return "no click" }
+            pass_on_click(click)
+            let .Some(mode) = mac_string("kCFRunLoopDefaultMode") else { return "no mode" }
+            let out = ""
+            // Only moves and keys, because macOS has a few events of its own for a new program.
+            while MacEvents.next(app, ask("nextEventMatchingMask:untilDate:inMode:dequeue:"), 1 << MOUSE_MOVED | 1 << KEY_DOWN_EVENT, .None, mode, true) is .Some(e) {
+                if MacEvents.kind(e, ask("type")) == MOUSE_MOVED {
+                    let at = MacClicks.place(e, ask("locationInWindow"))
+                    out.push("${at.x.to_u64()},${at.y.to_u64()} ")
+                } else {
+                    out.push("${text_from(MacEvents.letters(e, ask("characters")))} ")
+                }
+            }
+            out
+        } else {
+            ""
+        }
+    })
+}
+
+test "a right-click on a Mac reaches the window as a key, a move to its place and a key" {
+    provide { MacClicks, MacKit, MacEvents } {
+        let expected = if on_mac() { "${std.text.from_scalar(secret_letter(RIGHT_CLICK))} 30,40 ${std.text.from_scalar(secret_letter(RIGHT_CLICK_END))} " } else { "" }
+        assert passed_on() == expected
+    }
+}

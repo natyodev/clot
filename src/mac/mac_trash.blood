@@ -26,14 +26,14 @@ pub layer MacTrash: Trash needs { MacKit, std.sys.Fs, std.sys.Env } {
 priv fn ask_for_trash(path: str) -> (str, str) needs { MacKit } {
     if std.os.target() is .MacOs {
         if is_running(path) { return ("", "It is open. Quit it first.") }
-        let .Some(files) = MacKit.files(MacKit.files_class()) else { return ("", "macOS does not answer.") }
+        let .Some(files) = MacKit.files(mac_class("NSFileManager"), ask("defaultManager")) else { return ("", "macOS does not answer.") }
         let .Some(name) = mac_string(path) else { return ("", "macOS cannot read its name.") }
-        let .Some(url) = MacKit.file_url(MacKit.url_class(), name) else { return ("", "macOS cannot read its name.") }
+        let .Some(url) = MacKit.file_url(mac_class("NSURL"), ask("fileURLWithPath:"), name) else { return ("", "macOS cannot read its name.") }
         let (now_at, wrong): (Option<MacObject>, Option<MacObject>) = (.None, .None)
-        if MacKit.trash(files, url, mut now_at, mut wrong) {
-            return (if now_at is .Some(at) { text_from(MacKit.path_of(at)) } else { "" }, "")
+        if MacKit.trash(files, ask("trashItemAtURL:resultingItemURL:error:"), url, mut now_at, mut wrong) {
+            return (if now_at is .Some(at) { text_from(MacKit.path_of(at, ask("path"))) } else { "" }, "")
         }
-        let why = if wrong is .Some(w) { text_from(MacKit.description(w)) } else { "" }
+        let why = if wrong is .Some(w) { text_from(MacKit.description(w, ask("localizedDescription"))) } else { "" }
         ("", if why == "" { "macOS could not move it." } else { why })
     } else {
         ("", "Not a Mac.")
@@ -43,12 +43,12 @@ priv fn ask_for_trash(path: str) -> (str, str) needs { MacKit } {
 /// Whether an app in `path`, or `path` itself, is open right now.
 priv fn is_running(path: str) -> bool needs { MacKit } {
     if std.os.target() is .MacOs {
-        let .Some(workspace) = MacKit.workspace(MacKit.workspace_class()) else { return false }
-        let .Some(apps) = MacKit.running(workspace) else { return false }
-        for i in 0..MacKit.count(apps) {
-            let .Some(app) = MacKit.item_at(apps, i) else { continue }
-            let .Some(url) = MacKit.bundle_url(app) else { continue }
-            if is_within(text_from(MacKit.path_of(url)), path) is .Same | .Inside { return true }
+        let .Some(workspace) = MacKit.workspace(mac_class("NSWorkspace"), ask("sharedWorkspace")) else { return false }
+        let .Some(apps) = MacKit.running(workspace, ask("runningApplications")) else { return false }
+        for i in 0..MacKit.count(apps, ask("count")) {
+            let .Some(app) = MacKit.item_at(apps, ask("objectAtIndex:"), i) else { continue }
+            let .Some(url) = MacKit.bundle_url(app, ask("bundleURL")) else { continue }
+            if is_within(text_from(MacKit.path_of(url, ask("path"))), path) is .Same | .Inside { return true }
         }
     }
     false

@@ -19,10 +19,10 @@ pub layer MacUninstaller: Uninstaller needs { MacKit } {
 priv fn open_link(link: str) -> bool needs { MacKit } {
     in_pool<bool>(|| -> bool {
         if std.os.target() is .MacOs {
-            let .Some(workspace) = MacKit.workspace(MacKit.workspace_class()) else { return false }
+            let .Some(workspace) = MacKit.workspace(mac_class("NSWorkspace"), ask("sharedWorkspace")) else { return false }
             let .Some(text) = mac_string(link) else { return false }
-            let .Some(url) = MacKit.url(MacKit.url_class(), text) else { return false }
-            MacKit.open_url(workspace, url)
+            let .Some(url) = MacKit.url(mac_class("NSURL"), ask("URLWithString:"), text) else { return false }
+            MacKit.open_url(workspace, ask("openURL:"), url)
         } else {
             false
         }

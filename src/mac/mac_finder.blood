@@ -16,14 +16,14 @@ pub layer MacFinder: FileManager needs { MacKit, std.sys.Fs } {
 priv fn show_in_finder(item: str, folder: str) needs { MacKit } fails { NotShown } {
     let shown = in_pool<bool>(|| -> bool {
         if std.os.target() is .MacOs {
-            let .Some(finder) = MacKit.workspace(MacKit.workspace_class()) else { return false }
+            let .Some(finder) = MacKit.workspace(mac_class("NSWorkspace"), ask("sharedWorkspace")) else { return false }
             let .Some(root) = mac_string(folder) else { return false }
             let selected: Option<MacObject> = .None
             if item != "" {
                 selected = mac_string(item)
                 if selected is .None { return false }
             }
-            MacKit.show_in_finder(finder, selected, root)
+            MacKit.show_in_finder(finder, ask("selectFile:inFileViewerRootedAtPath:"), selected, root)
         } else {
             false
         }

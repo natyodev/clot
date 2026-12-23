@@ -13,57 +13,34 @@ priv shareable extern service MacClicks {
     @c_symbol("clot_menu_for_event")
     priv fn on_menu_address() -> std.ffi.CFn<u64>;
     @target(os = "macos")
-    priv fn find_class(@ptr name: [u8]) -> Option<MacClass> = "objc_getClass";
-    @target(os = "macos")
-    priv fn selector(@ptr name: [u8]) -> u64 = "sel_registerName";
-    @target(os = "macos")
-    priv fn add_method(cls: MacClass, name: u64, run: std.ffi.CFn<u64>, @ptr shape: [u8]) -> bool = "class_addMethod";
+    priv fn add_method(cls: MacClass, ask: MacRequest, run: std.ffi.CFn<u64>, @ptr shape: [u8]) -> bool = "class_addMethod";
 
     @target(os = "macos")
-    @objc_class("NSApplication")
-    priv fn app_class() -> MacClass;
+    priv fn app(cls: MacClass, ask: MacRequest) -> Option<MacObject> = "objc_msgSend";
     @target(os = "macos")
-    @objc("sharedApplication")
-    priv fn app(cls: MacClass) -> Option<MacObject>;
-    @target(os = "macos")
-    @objc("postEvent:atStart:")
-    priv fn post(app: MacObject, event: MacObject, first: bool);
+    priv fn post(app: MacObject, ask: MacRequest, event: MacObject, first: bool) = "objc_msgSend";
 
     @target(os = "macos")
-    @objc_class("NSEvent")
-    priv fn event_class() -> MacClass;
+    priv fn place(event: MacObject, ask: MacRequest) -> MacPoint = "objc_msgSend";
     @target(os = "macos")
-    @objc("locationInWindow")
-    priv fn place(event: MacObject) -> MacPoint;
+    priv fn window(event: MacObject, ask: MacRequest) -> i64 = "objc_msgSend";
     @target(os = "macos")
-    @objc("windowNumber")
-    priv fn window(event: MacObject) -> i64;
+    priv fn time(event: MacObject, ask: MacRequest) -> f64 = "objc_msgSend";
+    // A place goes in as two numbers: as one `MacPoint` it does not arrive.
     @target(os = "macos")
-    @objc("timestamp")
-    priv fn time(event: MacObject) -> f64;
+    priv fn mouse_event(cls: MacClass, ask: MacRequest, kind: u64, x: f64, y: f64, held: u64, time: f64, window: i64, context: Option<MacObject>, number: i64, clicks: i64, pressure: f32) -> Option<MacObject> = "objc_msgSend";
     @target(os = "macos")
-    @objc("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:")
-    priv fn mouse_event(cls: MacClass, kind: u64, at: MacPoint, held: u64, time: f64, window: i64, context: Option<MacObject>, number: i64, clicks: i64, pressure: f32) -> Option<MacObject>;
-    @target(os = "macos")
-    @objc("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:")
-    priv fn key_event(cls: MacClass, kind: u64, at: MacPoint, held: u64, time: f64, window: i64, context: Option<MacObject>, text: MacObject, plain: MacObject, again: bool, code: u16) -> Option<MacObject>;
+    priv fn key_event(cls: MacClass, ask: MacRequest, kind: u64, x: f64, y: f64, held: u64, time: f64, window: i64, context: Option<MacObject>, text: MacObject, plain: MacObject, again: bool, code: u16) -> Option<MacObject> = "objc_msgSend";
 }
 
-pub layer MacRightClicks: RightClicks needs { MacClicks } {
+pub layer MacRightClicks: RightClicks needs { MacClicks, MacKit } {
     fn listen() {
         if std.os.target() is .MacOs {
-            if MacClicks.find_class(ended("UiMetalView").view_of()) is .Some(view) {
-                let _ = MacClicks.add_method(view, MacClicks.selector(ended("menuForEvent:").view_of()), MacClicks.on_menu_address(), ended(MENU_SHAPE).view_of())
+            if MacKit.find_class(ended("UiMetalView").view_of()) is .Some(view) {
+                let _ = MacClicks.add_method(view, ask("menuForEvent:"), MacClicks.on_menu_address(), ended(MENU_SHAPE).view_of())
             }
         }
     }
-}
-
-/// `text` with the zero C wants at its end.
-priv fn ended(text: str) -> Vec<u8> {
-    let out: Vec<u8> = [b for b in std.bytes.of_str(text)]
-    out.push(0)
-    out
 }
 
 /// Called by macOS for the menu of a click on the window. Answers that there is none.
@@ -77,17 +54,17 @@ pub fn on_menu(_view: u64, _name: u64, event: u64) -> u64 {
 
 priv fn pass_on_click(click: MacObject) needs { MacClicks, MacKit } {
     if std.os.target() is .MacOs {
-        let .Some(app) = MacClicks.app(MacClicks.app_class()) else { return }
-        let (at, time, window) = (MacClicks.place(click), MacClicks.time(click), MacClicks.window(click))
+        let .Some(app) = MacClicks.app(mac_class("NSApplication"), ask("sharedApplication")) else { return }
+        let (at, time, window) = (MacClicks.place(click, ask("locationInWindow")), MacClicks.time(click, ask("timestamp")), MacClicks.window(click, ask("windowNumber")))
         for step in [RIGHT_CLICK, 0, RIGHT_CLICK_END] {
             let event: Option<MacObject> = if step == 0 {
-                MacClicks.mouse_event(MacClicks.event_class(), MOUSE_MOVED, at, 0, time, window, .None, 0, 0, 0.0)
+                MacClicks.mouse_event(mac_class("NSEvent"), ask("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:"), MOUSE_MOVED, at.x, at.y, 0, time, window, .None, 0, 0, 0.0)
             } else if mac_string(std.text.from_scalar(secret_letter(step))) is .Some(text) {
-                MacClicks.key_event(MacClicks.event_class(), KEY_DOWN_EVENT, at, 0, time, window, .None, text, text, false, NO_KEY)
+                MacClicks.key_event(mac_class("NSEvent"), ask("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"), KEY_DOWN_EVENT, at.x, at.y, 0, time, window, .None, text, text, false, NO_KEY)
             } else {
                 .None
             }
-            if event is .Some(e) { MacClicks.post(app, e, false) }
+            if event is .Some(e) { MacClicks.post(app, ask("postEvent:atStart:"), e, false) }
         }
     }
 }

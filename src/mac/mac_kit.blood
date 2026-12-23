@@ -1,9 +1,15 @@
-/// The few calls into macOS's own Objective-C code that Clot needs. Blood has a package for this,
-/// `objc`, but version 0.0.19 of it does not pass `blood check` when a program uses it.
+/// The few calls into macOS's own Objective-C code that Clot needs. Every request is looked up by
+/// its name while Clot runs. Blood 0.0.19 has `@objc` for this and a package, `objc`, but the
+/// package does not pass `blood check`, and a program with a window sends other requests than the
+/// ones written with `@objc`. That must never happen to the one that moves things to the Trash.
 namespace clot
 
 @derive(Copy)
 @repr(transparent) priv struct MacClass { priv raw: u64 }
+
+/// What to ask of an object, by its name.
+@derive(Copy)
+@repr(transparent) priv struct MacRequest { priv raw: u64 }
 
 /// An object of macOS. Only used inside `in_pool`, which lets go of it.
 @derive(Copy)
@@ -15,71 +21,60 @@ namespace clot
 
 priv shareable extern service MacKit {
     @target(os = "macos")
+    priv fn find_class(@ptr name: [u8]) -> Option<MacClass> = "objc_getClass";
+    @target(os = "macos")
+    priv fn find_request(@ptr name: [u8]) -> MacRequest = "sel_registerName";
+    @target(os = "macos")
     priv fn open_pool() -> u64 = "objc_autoreleasePoolPush";
     @target(os = "macos")
     priv fn empty_pool(pool: u64) = "objc_autoreleasePoolPop";
 
     @target(os = "macos")
-    @objc_class("NSString")
-    priv fn string_class() -> MacClass;
+    priv fn string(cls: MacClass, ask: MacRequest, @ptr text: [u8]) -> Option<MacObject> = "objc_msgSend";
     @target(os = "macos")
-    @objc("stringWithUTF8String:")
-    priv fn string(cls: MacClass, @ptr text: [u8]) -> Option<MacObject>;
-    @target(os = "macos")
-    @objc("UTF8String")
-    priv fn text_of(string: MacObject) -> Option<str>;
+    priv fn text_of(string: MacObject, ask: MacRequest) -> Option<str> = "objc_msgSend";
 
     @target(os = "macos")
-    @objc_class("NSURL")
-    priv fn url_class() -> MacClass;
+    priv fn file_url(cls: MacClass, ask: MacRequest, path: MacObject) -> Option<MacObject> = "objc_msgSend";
     @target(os = "macos")
-    @objc("fileURLWithPath:")
-    priv fn file_url(cls: MacClass, path: MacObject) -> Option<MacObject>;
+    priv fn url(cls: MacClass, ask: MacRequest, text: MacObject) -> Option<MacObject> = "objc_msgSend";
     @target(os = "macos")
-    @objc("URLWithString:")
-    priv fn url(cls: MacClass, text: MacObject) -> Option<MacObject>;
-    @target(os = "macos")
-    @objc("path")
-    priv fn path_of(url: MacObject) -> Option<MacObject>;
+    priv fn path_of(url: MacObject, ask: MacRequest) -> Option<MacObject> = "objc_msgSend";
 
     @target(os = "macos")
-    @objc_class("NSWorkspace")
-    priv fn workspace_class() -> MacClass;
+    priv fn workspace(cls: MacClass, ask: MacRequest) -> Option<MacObject> = "objc_msgSend";
     @target(os = "macos")
-    @objc("sharedWorkspace")
-    priv fn workspace(cls: MacClass) -> Option<MacObject>;
+    priv fn show_in_finder(workspace: MacObject, ask: MacRequest, item: Option<MacObject>, folder: MacObject) -> bool = "objc_msgSend";
     @target(os = "macos")
-    @objc("selectFile:inFileViewerRootedAtPath:")
-    priv fn show_in_finder(workspace: MacObject, item: Option<MacObject>, folder: MacObject) -> bool;
+    priv fn open_url(workspace: MacObject, ask: MacRequest, url: MacObject) -> bool = "objc_msgSend";
     @target(os = "macos")
-    @objc("openURL:")
-    priv fn open_url(workspace: MacObject, url: MacObject) -> bool;
+    priv fn running(workspace: MacObject, ask: MacRequest) -> Option<MacObject> = "objc_msgSend";
     @target(os = "macos")
-    @objc("runningApplications")
-    priv fn running(workspace: MacObject) -> Option<MacObject>;
+    priv fn bundle_url(app: MacObject, ask: MacRequest) -> Option<MacObject> = "objc_msgSend";
     @target(os = "macos")
-    @objc("bundleURL")
-    priv fn bundle_url(app: MacObject) -> Option<MacObject>;
+    priv fn count(list: MacObject, ask: MacRequest) -> u64 = "objc_msgSend";
     @target(os = "macos")
-    @objc("count")
-    priv fn count(list: MacObject) -> u64;
-    @target(os = "macos")
-    @objc("objectAtIndex:")
-    priv fn item_at(list: MacObject, i: u64) -> Option<MacObject>;
+    priv fn item_at(list: MacObject, ask: MacRequest, i: u64) -> Option<MacObject> = "objc_msgSend";
 
     @target(os = "macos")
-    @objc_class("NSFileManager")
-    priv fn files_class() -> MacClass;
+    priv fn files(cls: MacClass, ask: MacRequest) -> Option<MacObject> = "objc_msgSend";
     @target(os = "macos")
-    @objc("defaultManager")
-    priv fn files(cls: MacClass) -> Option<MacObject>;
+    priv fn trash(files: MacObject, ask: MacRequest, item: MacObject, mut now_at: Option<MacObject>, mut wrong: Option<MacObject>) -> bool = "objc_msgSend";
     @target(os = "macos")
-    @objc("trashItemAtURL:resultingItemURL:error:")
-    priv fn trash(files: MacObject, item: MacObject, mut now_at: Option<MacObject>, mut wrong: Option<MacObject>) -> bool;
-    @target(os = "macos")
-    @objc("localizedDescription")
-    priv fn description(wrong: MacObject) -> Option<MacObject>;
+    priv fn description(wrong: MacObject, ask: MacRequest) -> Option<MacObject> = "objc_msgSend";
 }
+
+/// `text` with the zero C wants at its end.
+priv fn ended(text: str) -> Vec<u8> {
+    let out: Vec<u8> = [b for b in std.bytes.of_str(text)]
+    out.push(0)
+    out
+}
+
+priv fn ask(name: str) -> MacRequest needs { MacKit } { if std.os.target() is .MacOs { MacKit.find_request(ended(name).view_of()) } else { MacRequest { raw: 0 } } }
+
+/// Asking nothing of macOS answers nothing, so a class that is not there does no harm.
+priv fn mac_class(name: str) -> MacClass needs { MacKit } { if std.os.target() is .MacOs { MacKit.find_class(ended(name).view_of()) ?? MacClass { raw: 0 } } else { MacClass { raw: 0 } } }
 
 /// Runs `work`, and then lets go of every object macOS handed out meanwhile.
 priv fn in_pool<R>(work: || -> R) -> R needs { MacKit } {
@@ -98,7 +93,7 @@ priv fn mac_string(text: str) -> Option<MacObject> needs { MacKit } {
         let bytes: Vec<u8> = [b for b in std.bytes.of_str(text)]
         if bytes.contains(0) { return .None }
         bytes.push(0)
-        MacKit.string(MacKit.string_class(), bytes.view_of())
+        MacKit.string(mac_class("NSString"), ask("stringWithUTF8String:"), bytes.view_of())
     } else {
         .None
     }
@@ -106,6 +101,6 @@ priv fn mac_string(text: str) -> Option<MacObject> needs { MacKit } {
 
 /// The text of what macOS answered, or nothing.
 priv fn text_from(string: Option<MacObject>) -> str needs { MacKit } {
-    if std.os.target() is .MacOs { if string is .Some(s) { return MacKit.text_of(s) ?? "" } }
+    if std.os.target() is .MacOs { if string is .Some(s) { return MacKit.text_of(s, ask("UTF8String")) ?? "" } }
     ""
 }
