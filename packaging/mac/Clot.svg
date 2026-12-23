@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="-60 -60 1144 1144">
+<defs>
+<clipPath id="drop"><path d="M512 28C700 262 942 500 942 705C942 880 760 1001 512 1001C264 1001 82 880 82 705C82 500 324 262 512 28Z"/></clipPath>
+<linearGradient id="g0" gradientUnits="userSpaceOnUse" x1="512" y1="60" x2="640" y2="205"><stop stop-color="#db444a"/><stop offset="1" stop-color="#c3393f"/></linearGradient>
+<linearGradient id="g1" gradientUnits="userSpaceOnUse" x1="360" y1="244" x2="490" y2="360"><stop stop-color="#ce353d"/><stop offset="1" stop-color="#ac252d"/></linearGradient>
+<linearGradient id="g2" gradientUnits="userSpaceOnUse" x1="530" y1="244" x2="760" y2="360"><stop stop-color="#ed474f"/><stop offset="1" stop-color="#c4343c"/></linearGradient>
+<linearGradient id="g3" gradientUnits="userSpaceOnUse" x1="240" y1="398" x2="550" y2="606"><stop stop-color="#b62832"/><stop offset="1" stop-color="#8b151e"/></linearGradient>
+<linearGradient id="g4" gradientUnits="userSpaceOnUse" x1="110" y1="646" x2="550" y2="980"><stop stop-color="#9b222b"/><stop offset="1" stop-color="#6c0c15"/></linearGradient>
+<linearGradient id="g5" gradientUnits="userSpaceOnUse" x1="590" y1="398" x2="860" y2="502"><stop stop-color="#cd303a"/><stop offset="1" stop-color="#a21d26"/></linearGradient>
+<linearGradient id="g6" gradientUnits="userSpaceOnUse" x1="590" y1="542" x2="738" y2="726"><stop stop-color="#d9373f"/><stop offset="1" stop-color="#a41e27"/></linearGradient>
+<linearGradient id="g7" gradientUnits="userSpaceOnUse" x1="778" y1="542" x2="925" y2="726"><stop stop-color="#ea434b"/><stop offset="1" stop-color="#bd2e36"/></linearGradient>
+<linearGradient id="g8" gradientUnits="userSpaceOnUse" x1="590" y1="766" x2="700" y2="960"><stop stop-color="#b42932"/><stop offset="1" stop-color="#971c25"/></linearGradient>
+</defs>
+<path d="M512 28C700 262 942 500 942 705C942 880 760 1001 512 1001C264 1001 82 880 82 705C82 500 324 262 512 28Z" fill="#33040b"/>
+<g clip-path="url(#drop)">
+<path fill="url(#g0)" d="M60 0H960V216H60Z"/>
+<path fill="url(#g1)" d="M60 236H500V368H60Z"/>
+<path fill="url(#g2)" d="M520 236H960V368H520Z"/>
+<path fill="url(#g3)" d="M60 388H560V616H60Z"/>
+<path fill="url(#g4)" d="M60 636H560V1024H60Z"/>
+<path fill="url(#g5)" d="M580 388H960V512H580Z"/>
+<path fill="url(#g6)" d="M580 532H748V736H580Z"/>
+<path fill="url(#g7)" d="M768 532H960V736H768Z"/>
+<path fill="url(#g8)" d="M580 756H960V1024H580Z"/>
+</g>
+<path d="M512 28C700 262 942 500 942 705C942 880 760 1001 512 1001C264 1001 82 880 82 705C82 500 324 262 512 28Z" fill="none" stroke="#33040b" stroke-width="20"/>
+</svg>
