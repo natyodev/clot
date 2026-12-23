@@ -1,0 +1,14 @@
+/// The numbers behind the summary: what the scan has found, and how full the drive is.
+namespace clot
+
+pub struct Summary {
+    /// The whole drive the scanned folder is on. Both are 0 when the system did not say.
+    pub drive_total: u64 = 0
+    pub drive_free: u64 = 0
+    /// Bytes found per file type, in the order of `FILE_TYPES`.
+    pub by_type: Vec<u64> = [0, 0, 0, 0, 0, 0]
+    /// How long the scan has run, or took.
+    pub millis: u64 = 0
+    /// How far the scan is, from 0 to 1. `.None` when there is no telling, as inside one folder.
+    pub progress: Option<f32> = .None
+}

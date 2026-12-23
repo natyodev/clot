@@ -20,6 +20,7 @@ pub enum Msg {
 pub struct State {
     /// Scanned when the window opens. Empty starts at the welcome screen instead.
     pub home: str = ""
+    pub summary: Summary = Summary {}
     pub scan: Scan = Scan.none()
     pub scanning: bool = false
     /// The folder that fills the map.
