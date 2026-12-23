@@ -1,0 +1,71 @@
+namespace clot
+
+test "the biggest files come from every folder, biggest first" {
+    let t = Tree.new("C:\\")
+    let a = t.add_dir(ROOT, "a")
+    let b = t.add_dir(a, "b")
+    let small = t.add_file(ROOT, "small", 10)
+    let big = t.add_file(b, "big", 900)
+    let mid = t.add_file(a, "mid", 500)
+    let _ = t.add_small_files(a, 5000, 40)
+    assert t.biggest_files(2) == [big, mid]
+    assert t.biggest_files(3) == [big, mid, small]
+    assert t.biggest_files(std.u64.MAX) == [big, mid, small]
+    assert t.biggest_files(0).len() == 0
+    assert Tree.new("C:\\").biggest_files(5).len() == 0
+}
+
+test "files of one size keep the order they were found in" {
+    let t = Tree.new("C:\\")
+    let ids = [t.add_file(ROOT, "f$i", 7) for i in 0..20u64]
+    assert t.biggest_files(3) == [ids[0], ids[1], ids[2]]
+    assert t.biggest_files(20) == ids
+}
+
+test "removed files and files in removed folders are not among the biggest" {
+    let t = Tree.new("C:\\")
+    let gone = t.add_dir(ROOT, "gone")
+    let deep = t.add_dir(gone, "deep")
+    let _ = t.add_file(deep, "inside", 900)
+    let file = t.add_file(ROOT, "file", 800)
+    let kept = t.add_file(ROOT, "kept", 1)
+    assert t.remove(gone)
+    assert t.remove(file)
+    assert t.biggest_files(5) == [kept]
+}
+
+/// Every file still reachable from its own parents, fully sorted.
+priv fn all_files_sorted(t: Tree) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for i in 0..t.nodes.len() {
+        let id = i.to_u32()
+        if t.nodes[i].kind == .File && t.chain(id)[0] == ROOT { out.push(id) }
+    }
+    out.sort_by { a, b =>
+        let by_size = t.nodes[b.to_u64()].size.cmp(t.nodes[a.to_u64()].size)
+        if by_size == .Equal { a.cmp(b) } else { by_size }
+    }
+    out
+}
+
+test "the biggest files match a full sort" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let t = Tree.new("C:\\")
+    let dirs: Vec<u32> = [ROOT]
+    // Few different sizes make many ties.
+    let sizes = 1 + r.below(300)
+    for i in 0..600u64 {
+        let parent = dirs[r.below(dirs.len())]
+        let pick = r.below(10)
+        if pick < 2 { dirs.push(t.add_dir(parent, "d$i")) }
+        else if pick < 3 { let _ = t.add_small_files(parent, r.below(1000), 1 + r.below(9)) }
+        else { let _ = t.add_file(parent, "f$i", r.below(sizes)) }
+    }
+    for _ in 0..r.below(6) { let _ = t.remove(1 + r.below(t.nodes.len() - 1).to_u32()) }
+    let all = all_files_sorted(t)
+    for count in [0u64, 1, 2, 3, 10, 50, 1000] {
+        let want = all.clone()
+        want.truncate(count)
+        assert t.biggest_files(count) == want
+    }
+}

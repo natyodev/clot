@@ -1,0 +1,33 @@
+/// What is worth a look in a finished scan: the biggest files.
+namespace clot
+
+/// The `count` biggest files anywhere in the tree, biggest first. Files that share an entry
+/// because they are small are left out.
+pub fn Tree.biggest_files(t: Tree, count: u64) -> Vec<u32> {
+    let out: Vec<u32> = []
+    if count == 0 { return out }
+    // Anything smaller than this has already lost to `count` others.
+    let smallest: u64 = 0
+    let todo: Vec<u32> = [ROOT]
+    while todo.try_pop() is .Some(folder) {
+        let at = t.nodes[folder.to_u64()].first_child
+        while at != NONE {
+            let i = at.to_u64()
+            match t.nodes[i].kind {
+                .Dir => todo.push(at)
+                .File => if t.nodes[i].size >= smallest { out.push(at) }
+                .SmallFiles => {}
+            }
+            // Sorting only when twice too many are held keeps the whole tree out of the sort.
+            if out.len() / 2 >= count {
+                sort_biggest_first(t, mut out)
+                out.truncate(count)
+                smallest = t.nodes[out[count - 1].to_u64()].size
+            }
+            at = t.nodes[i].next
+        }
+    }
+    sort_biggest_first(t, mut out)
+    out.truncate(count)
+    out
+}
