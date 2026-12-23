@@ -1,0 +1,79 @@
+namespace clot
+
+/// Slack for rounding, in points.
+priv const SLACK: f32 = 0.05
+
+priv fn is_inside(r: ui.Rect, area: ui.Rect) -> bool {
+    r.x >= area.x - SLACK && r.y >= area.y - SLACK && r.right() <= area.right() + SLACK && r.bottom() <= area.bottom() + SLACK
+}
+
+priv fn overlap(a: ui.Rect, b: ui.Rect) -> bool {
+    a.x + SLACK < b.right() && b.x + SLACK < a.right() && a.y + SLACK < b.bottom() && b.y + SLACK < a.bottom()
+}
+
+priv fn random_tree(seed: u64) -> Tree {
+    let r = std.rand.seeded(seed)
+    let t = Tree.new("/drive")
+    let dirs: Vec<u32> = [ROOT]
+    for i in 0..200u64 {
+        let parent = dirs[r.below(dirs.len())]
+        if r.below(4) == 0 {
+            dirs.push(t.add_dir(parent, "d$i"))
+        } else {
+            let _ = t.add_file(parent, "f$i", r.below(1 + r.below(1_000_000)))
+        }
+    }
+    t
+}
+
+test "pieces stay inside, never overlap and match their share" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let sizes: Vec<u64> = [1 + r.below(1_000_000) for _ in 0..(1 + r.below(60))]
+    sizes.sort_by { a, b => b.cmp(a) }
+    let area = ui.Rect.new(10.0, 20.0, 200.0 + r.below(900).to_f32(), 100.0 + r.below(700).to_f32())
+    let total: f64 = 0.0
+    for s in sizes { total += s.to_f64() }
+    let places = squarify(sizes, area)
+    for i in 0..places.len() {
+        assert is_inside(places[i], area)
+        let want = sizes[i].to_f64() / total * area.w.to_f64() * area.h.to_f64()
+        let got = places[i].w.to_f64() * places[i].h.to_f64()
+        assert (got - want).abs() <= 1.0 + want * 0.001
+        for k in 0..i { assert !overlap(places[i], places[k]) }
+    }
+}
+
+test "equal sizes in a square make squares" {
+    let places = squarify([1, 1, 1, 1], ui.Rect.new(0.0, 0.0, 100.0, 100.0))
+    assert places.len() == 4
+    for p in places { assert (p.w - 50.0).abs() < SLACK && (p.h - 50.0).abs() < SLACK }
+}
+
+test "nothing to show gives no pieces" {
+    assert squarify([], ui.Rect.new(0.0, 0.0, 100.0, 100.0)).len() == 0
+    assert squarify([0, 0], ui.Rect.new(0.0, 0.0, 100.0, 100.0)).len() == 0
+    assert squarify([5], ui.Rect.new(0.0, 0.0, 0.0, 100.0)).len() == 0
+}
+
+test "every tile is inside its folder, and pointing at it finds it" (seed: u64) {
+    let t = random_tree(seed)
+    let area = ui.Rect.new(0.0, 0.0, 900.0, 600.0)
+    for tile in tiles(t, ROOT, area) {
+        let .Some(found) = tile_of(t, ROOT, area, tile.id) else { assert false; return }
+        assert found.at == tile.at
+        assert is_inside(tile.at, area)
+        let .Some(parent) = t.parent(tile.id) else { assert false; return }
+        if parent != ROOT {
+            let .Some(outer) = tile_of(t, ROOT, area, parent) else { assert false; return }
+            assert outer.open && is_inside(tile.at, outer.at)
+        }
+        // A folder's own header is never covered, so its corner always finds it.
+        let .Some(hit) = tile_at(t, ROOT, area, tile.at.x + 1.0, tile.at.y + 1.0) else { assert false; return }
+        assert hit.id == tile.id
+    }
+}
+
+test "pointing at an empty map finds nothing" {
+    let t = Tree.new("/drive")
+    assert tile_at(t, ROOT, ui.Rect.new(0.0, 0.0, 100.0, 100.0), 5.0, 5.0) is .None
+}

@@ -1,0 +1,143 @@
+/// Turns a folder into rectangles whose areas match its sizes, up to three folders deep.
+namespace clot
+
+/// Nothing thinner than this, in points, is drawn.
+priv const THINNEST: f32 = 3.0
+priv const DEEPEST: u64 = 2
+/// Room for a folder's name above its contents, and the frame around them.
+pub const HEADER: f32 = 20.0
+priv const FRAME: f32 = 3.0
+
+@derive(Copy)
+pub struct Tile {
+    pub id: u32
+    pub at: ui.Rect
+    pub depth: u64
+    /// Whether what is inside this folder is drawn on top of it.
+    pub open: bool
+}
+
+/// Splits `area` between `sizes`, which come biggest first, keeping each piece close to a
+/// square. Stops at the first piece too thin to see, so the answer can be shorter than `sizes`.
+pub fn squarify(sizes: Vec<u64>, area: ui.Rect) -> Vec<ui.Rect> {
+    let out: Vec<ui.Rect> = []
+    let total: f64 = 0.0
+    for s in sizes { total += s.to_f64() }
+    if total <= 0.0 || area.w <= 0.0 || area.h <= 0.0 { return out }
+    let per_byte = area.w.to_f64() * area.h.to_f64() / total
+    let free = area
+    let i: u64 = 0
+    while i < sizes.len() && sizes[i] > 0 {
+        let side = if free.w < free.h { free.w } else { free.h }
+        if side < THINNEST { break }
+        let long = side.to_f64()
+        let biggest = sizes[i].to_f64() * per_byte
+        let row = biggest
+        let worst = stretch(biggest, biggest, row, long)
+        let end = i + 1
+        while end < sizes.len() && sizes[end] > 0 {
+            let next = sizes[end].to_f64() * per_byte
+            let with_next = stretch(biggest, next, row + next, long)
+            if with_next > worst { break }
+            row += next
+            worst = with_next
+            end += 1
+        }
+        let thick = (row / long).to_f32()
+        if thick < THINNEST { break }
+        let along: f32 = 0.0
+        for k in i..end {
+            let len = (sizes[k].to_f64() * per_byte / row * long).to_f32()
+            out.push(if free.w < free.h {
+                ui.Rect.new(free.x + along, free.y, len, thick)
+            } else {
+                ui.Rect.new(free.x, free.y + along, thick, len)
+            })
+            along += len
+        }
+        free = if free.w < free.h {
+            ui.Rect.new(free.x, free.y + thick, free.w, free.h - thick)
+        } else {
+            ui.Rect.new(free.x + thick, free.y, free.w - thick, free.h)
+        }
+        i = end
+    }
+    out
+}
+
+/// How far the least square piece of a row is from a square: 1 is a perfect square.
+priv fn stretch(biggest: f64, smallest: f64, row: f64, long: f64) -> f64 {
+    let wide = long * long * biggest / (row * row)
+    let thin = row * row / (long * long * smallest)
+    if wide > thin { wide } else { thin }
+}
+
+/// Every visible tile inside `folder`, each folder before its contents.
+pub fn tiles(t: Tree, folder: u32, area: ui.Rect) -> Vec<Tile> {
+    let out: Vec<Tile> = []
+    add_level(t, folder, area, 0, mut out)
+    out
+}
+
+priv fn add_level(t: Tree, folder: u32, area: ui.Rect, depth: u64, mut out: Vec<Tile>) {
+    for tile in level(t, folder, area, depth) {
+        out.push(tile)
+        if tile.open { add_level(t, tile.id, inside(tile.at), depth + 1, mut out) }
+    }
+}
+
+/// The tile under a point: the deepest one that is drawn there.
+pub fn tile_at(t: Tree, folder: u32, area: ui.Rect, x: f32, y: f32) -> Option<Tile> {
+    let found: Option<Tile> = .None
+    let into = folder
+    let space = area
+    for depth in 0..=DEEPEST {
+        let hit: Option<Tile> = .None
+        for tile in level(t, into, space, depth) {
+            if tile.at.contains(x, y) { hit = .Some(tile) }
+        }
+        let .Some(tile) = hit else { break }
+        found = .Some(tile)
+        if !tile.open { break }
+        into = tile.id
+        space = inside(tile.at)
+    }
+    found
+}
+
+/// Where `id` is drawn, if it is on the map of `folder`.
+pub fn tile_of(t: Tree, folder: u32, area: ui.Rect, id: u32) -> Option<Tile> {
+    let found: Option<Tile> = .None
+    let into = folder
+    let space = area
+    let chain = t.chain(id)
+    let from = chain.len()
+    for i in 0..chain.len() { if chain[i] == folder { from = i + 1 } }
+    for i in from..chain.len() {
+        let hit: Option<Tile> = .None
+        for tile in level(t, into, space, i - from) { if tile.id == chain[i] { hit = .Some(tile) } }
+        let .Some(tile) = hit else { return .None }
+        if i + 1 < chain.len() && !tile.open { return .None }
+        found = .Some(tile)
+        into = tile.id
+        space = inside(tile.at)
+    }
+    found
+}
+
+priv fn level(t: Tree, folder: u32, area: ui.Rect, depth: u64) -> Vec<Tile> {
+    let kids = t.children(folder)
+    let places = squarify([t.nodes[k.to_u64()].size for k in kids], area)
+    let out: Vec<Tile> = []
+    for i in 0..places.len() {
+        let at = places[i]
+        if at.w < THINNEST || at.h < THINNEST { continue }
+        let open = depth < DEEPEST && t.nodes[kids[i].to_u64()].kind == .Dir && at.w >= 56.0 && at.h >= 48.0
+        out.push(Tile { id: kids[i], at, depth, open })
+    }
+    out
+}
+
+priv fn inside(at: ui.Rect) -> ui.Rect {
+    ui.Rect.new(at.x + FRAME, at.y + HEADER, at.w - FRAME * 2.0, at.h - HEADER - FRAME)
+}
