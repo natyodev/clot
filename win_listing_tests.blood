@@ -1,0 +1,61 @@
+namespace clot
+
+/// Appends one `FILE_FULL_DIR_INFO` record the way Windows lays it out.
+priv fn record(mut buf: Vec<u8>, name: str, attrs: u32, tag: u32, size: u64, last: bool) {
+    let wide = std.sys.to_win32_wide_path(name)
+    let units = wide.len() - 1
+    let start = buf.len()
+    let len = (AT_NAME + units * 2 + 7) / 8 * 8
+    for _ in 0..len { buf.push(0u8) }
+    put_le(mut buf, start, if last { 0 } else { len }, 4)
+    put_le(mut buf, start + AT_SIZE, size, 8)
+    put_le(mut buf, start + AT_ATTRS, attrs.to_u64(), 4)
+    put_le(mut buf, start + AT_NAME_LEN, units * 2, 4)
+    put_le(mut buf, start + AT_LINK_TAG, tag.to_u64(), 4)
+    for i in 0..units { put_le(mut buf, start + AT_NAME + i * 2, wide[i].to_u64(), 2) }
+}
+
+priv fn put_le(mut buf: Vec<u8>, at: u64, value: u64, width: u64) {
+    for i in 0..width { buf[at + i] = ((value >> (i * 8)) & 255).to_u8() }
+}
+
+test "records become items with their kind and size" {
+    let buf: Vec<u8> = []
+    record(mut buf, ".", 0x10, 0, 0, false)
+    record(mut buf, "..", 0x10, 0, 0, false)
+    record(mut buf, "Vidéos 日本", 0x10, 0, 0, false)
+    record(mut buf, "huge.vhdx", 0x20, 0, 5_000_000_000, true)
+    let out = Listing { items: [] }
+    read_records(buf.view_of(), mut out)
+    assert out.items.len() == 2
+    assert out.items[0].name == "Vidéos 日本"
+    assert out.items[0].kind == .Dir
+    assert out.items[1].name == "huge.vhdx"
+    assert out.items[1].kind == .File
+    assert out.items[1].size == .Some(5_000_000_000)
+}
+
+test "junctions and symlinks are links, cloud files are files" {
+    let buf: Vec<u8> = []
+    record(mut buf, "junction", 0x410, 0xA000_0003, 0, false)
+    record(mut buf, "symlink", 0x420, 0xA000_000C, 0, false)
+    record(mut buf, "cloud.jpg", 0x420, 0x9000_001A, 700, true)
+    let out = Listing { items: [] }
+    read_records(buf.view_of(), mut out)
+    assert out.items[0].kind == .Symlink
+    assert out.items[1].kind == .Symlink
+    assert out.items[2].kind == .File
+}
+
+test "a broken name or a cut-off record is counted, not trusted" {
+    let buf: Vec<u8> = []
+    record(mut buf, "x", 0x20, 0, 1, false)
+    put_le(mut buf, AT_NAME, 0xD800, 2)
+    let second = buf.len()
+    record(mut buf, "y", 0x20, 0, 1, true)
+    put_le(mut buf, second + AT_NAME_LEN, 60_000, 4)
+    let out = Listing { items: [] }
+    read_records(buf.view_of(), mut out)
+    assert out.items.len() == 0
+    assert out.unreadable == 2
+}

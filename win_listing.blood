@@ -1,0 +1,101 @@
+/// Windows folder listing through `GetFileInformationByHandleEx`: one call answers the names,
+/// kinds and sizes of hundreds of items, so no file is ever opened. A drive mounted in a folder
+/// shows up as a link here, so the scan stays on one drive without asking.
+namespace clot
+
+priv const LIST_DIRECTORY: u32 = 0x1
+priv const SHARE_ALL: u32 = 0x7
+priv const OPEN_EXISTING: u32 = 3
+priv const BACKUP_SEMANTICS: u32 = 0x0200_0000
+/// Opens a link itself, never what it points to.
+priv const OPEN_REPARSE_POINT: u32 = 0x0020_0000
+priv const FULL_DIR_INFO: u32 = 14
+priv const NO_MORE_FILES: u32 = 18
+priv const NO_HANDLE: u64 = std.u64.MAX
+priv const BUFFER: u64 = 65_536
+
+/// Offsets inside one `FILE_FULL_DIR_INFO` record.
+priv const AT_SIZE: u64 = 40
+priv const AT_ATTRS: u64 = 56
+priv const AT_NAME_LEN: u64 = 60
+priv const AT_LINK_TAG: u64 = 64
+priv const AT_NAME: u64 = 68
+
+priv const ATTR_DIRECTORY: u32 = 0x10
+
+@derive(Copy)
+@repr(transparent)
+priv struct WinPtr { priv addr: u64 }
+
+priv shareable extern service WinSys {
+    @target(os = "windows")
+    priv fn create_file(@ptr path: [u16], access: u32, share: u32, security: Option<WinPtr>, how: u32, flags: u32, template: u64) -> u64 = "CreateFileW";
+    @target(os = "windows")
+    priv fn read_info(handle: u64, kind: u32, @ptr mut buf: [u8], size: u32) -> i32 = "GetFileInformationByHandleEx";
+    @target(os = "windows")
+    priv fn close(handle: u64) -> i32 = "CloseHandle";
+    @target(os = "windows")
+    priv fn last_error() -> u32 = "GetLastError";
+}
+
+pub layer WinFolders: Folders needs { WinSys } {
+    fn list(path: str) -> Listing fails { std.sys.IoError } {
+        if std.os.target() is .Windows {
+            let wide = std.sys.to_win32_wide_path(path)
+            let h = WinSys.create_file(wide.view_of(), LIST_DIRECTORY, SHARE_ALL, .None, OPEN_EXISTING, BACKUP_SEMANTICS | OPEN_REPARSE_POINT, 0)
+            if h == NO_HANDLE { fail win_error(WinSys.last_error(), path) }
+            defer { let _ = WinSys.close(h) }
+            let out = Listing { items: [] }
+            let buf: Vec<u8> = [0u8 for _ in 0..BUFFER]
+            while WinSys.read_info(h, FULL_DIR_INFO, mut buf.slice_mut(0, BUFFER), BUFFER.to_u32()) != 0 {
+                read_records(buf.view_of(), mut out)
+            }
+            let code = WinSys.last_error()
+            if code != NO_MORE_FILES { fail win_error(code, path) }
+            out
+        } else {
+            fail std.sys.io(.Invalid, path)
+        }
+    }
+}
+
+priv fn win_error(code: u32, path: str) -> std.sys.IoError {
+    std.sys.io_of(std.sys.win32_error_to_errno(code), path)
+}
+
+/// Adds every record in `buf` to `out`, leaving out `.` and `..`.
+priv fn read_records(buf: [u8], mut out: Listing) {
+    let at: u64 = 0
+    while at + AT_NAME <= buf.len {
+        read_record(buf, at, mut out)
+        let next = std.bytes.load_u32_le(buf, at).to_u64()
+        if next == 0 { break }
+        at += next
+    }
+}
+
+priv fn read_record(buf: [u8], at: u64, mut out: Listing) {
+    let units = std.bytes.load_u32_le(buf, at + AT_NAME_LEN).to_u64() / 2
+    let start = at + AT_NAME
+    if start + units * 2 > buf.len {
+        out.unreadable += 1
+        return
+    }
+    let wide: Vec<u16> = [std.bytes.load_u16_le(buf, start + i * 2) for i in 0..units]
+    let name = try { std.sys.utf16_to_utf8(wide)? } catch {
+        std.sys.Utf16Invalid { .. } => {
+            out.unreadable += 1
+            return
+        }
+    }
+    if name == "." || name == ".." { return }
+    let attrs = std.bytes.load_u32_le(buf, at + AT_ATTRS)
+    let kind: std.sys.FileKind = if std.sys.win_is_symlink_or_junction(attrs, std.bytes.load_u32_le(buf, at + AT_LINK_TAG)) {
+        .Symlink
+    } else if attrs & ATTR_DIRECTORY != 0 {
+        .Dir
+    } else {
+        .File
+    }
+    out.items.push(Item { name, kind, size: .Some(std.bytes.load_u64_le(buf, at + AT_SIZE)) })
+}
