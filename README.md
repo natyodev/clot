@@ -15,10 +15,10 @@ blood build clot.main -o clot
 
 ## Where things are
 
-- `main.blood` starts Clot: it opens the window or runs `--list`.
-- `disk/` reads folders and drives.
-- `results/` holds what a scan found: the folder tree, the biggest files, file types and sizes.
-- `window/` is everything you see and click.
+- `src/main.blood` starts Clot: it opens the window or runs `--list`.
+- `src/disk/` reads folders and drives.
+- `src/results/` holds what a scan found: the folder tree, the biggest files, file types and sizes.
+- `src/window/` is everything you see and click.
 
 Tests sit beside the code they test, in files ending in `_tests.blood`.
 
