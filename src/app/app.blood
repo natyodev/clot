@@ -62,6 +62,8 @@ pub enum Msg {
     MoveAllNow
     /// Starts the uninstaller in question. Only the button in the question sends this.
     UninstallNow
+    /// Looks whether there is anything in the Recycle Bin, and again a little later.
+    CheckBin
     /// Asks whether to empty the Recycle Bin.
     EmptyBin
     /// Empties it. Only the button in the question sends this.
@@ -108,6 +110,9 @@ pub struct State {
     pub leaving: Option<Leaving> = .None
     /// What was in the Recycle Bin, while the question about emptying it is on screen.
     pub emptying: Option<Emptying> = .None
+    /// How many items were in the bin at the last look, and whether the next look is on its way.
+    pub in_bin: u64 = 0
+    priv checking: bool = false
     /// Apps whose uninstallers were started, and whether the next look at them is on its way.
     pub watched: Vec<Watched> = []
     pub watching: bool = false
@@ -136,6 +141,8 @@ priv const STEP_NS: u64 = 20_000_000
 priv const FAST_STEP_NS: u64 = 60_000_000
 priv const LAYOUT_NS: u64 = 250_000_000
 priv const BEAT_MS: i64 = 33
+/// Time between two looks at the Recycle Bin, or longer when looking takes long.
+priv const BIN_MS: i64 = 4000
 priv const ROWS: u64 = 100
 priv const RECENT: u64 = 5
 /// How long the question has to be on screen before it takes yes for an answer.
@@ -174,7 +181,10 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Folde
             scan_folder(mut s, path, mut cmds)
             s.view = view
         }
-        .Step(run) => if run == s.run && s.scanning { read_more(mut s, mut cmds) }
+        .Step(run) => if run == s.run && s.scanning {
+            read_more(mut s, mut cmds)
+            if !s.scanning { see_bin(mut s) }
+        }
         .Select(id) => {
             s.selected = .Some(id)
             s.picked = []
@@ -239,6 +249,12 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Folde
         .MoveNow => if s.asked.take() is .Some(asked) { move_asked(mut s, move asked) }
         .MoveAllNow => if s.asked_all.take() is .Some(all) { move_all(mut s, move all) }
         .UninstallNow => if s.leaving.take() is .Some(leaving) { uninstall(mut s, move leaving, mut cmds) }
+        .CheckBin => {
+            let began = std.sys.Clock.now()
+            if !s.scanning { see_bin(mut s) }
+            let took = ((std.sys.Clock.now() - began) / 1_000_000).to_i64()
+            cmds.after(std.time.millis(std.num.max<i64>(BIN_MS, took * 100)), .CheckBin)
+        }
         .EmptyBin => ask_to_empty(mut s)
         .EmptyNow => if s.emptying.take() is .Some(asked) { empty_now(mut s, asked) }
         .Look => look(mut s, mut cmds)
@@ -252,6 +268,10 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Folde
     if s.scanning && s.beating != s.run {
         s.beating = s.run
         cmds.after(std.time.millis(BEAT_MS), .Beat(s.run))
+    }
+    if !s.checking {
+        s.checking = true
+        cmds.after(std.time.millis(BIN_MS), .CheckBin)
     }
     fill_rows(mut s)
 }
@@ -345,6 +365,7 @@ priv fn move_asked(mut s: State, move asked: Asked) needs { Trash, std.sys.Fs, s
             return
         }
     }
+    see_bin(mut s)
     forget(mut s, asked.id)
     let name = ui.tokens.fit(asked.name, 60, .Middle)
     s.notice = match fate {
@@ -370,6 +391,9 @@ priv fn uninstall(mut s: State, move leaving: Leaving, mut cmds: ui.Cmds<Msg>) n
     watch(mut s, Watched { app: Installed { name: leaving.app.name.clone(), id: leaving.app.id.clone() }, path: leaving.what.path.clone(), size: leaving.what.size }, mut cmds)
 }
 
+/// Looks what is in the bin. One that cannot be read counts as empty.
+pub fn see_bin(mut s: State) needs { Trash } { s.in_bin = try { Trash.in_bin()?.items } catch { NotEmptied { .. } => 0 } }
+
 priv fn ask_to_empty(mut s: State) needs { Trash, std.sys.Clock } {
     if s.scanning { return }
     let bin = try { Trash.in_bin()? } catch {
@@ -378,6 +402,7 @@ priv fn ask_to_empty(mut s: State) needs { Trash, std.sys.Clock } {
             return
         }
     }
+    s.in_bin = bin.items
     if bin.items == 0 { s.notice = "The Recycle Bin is already empty." } else { s.emptying = .Some(Emptying { bin, since: std.sys.Clock.now() }) }
 }
 
@@ -393,6 +418,7 @@ priv fn empty_now(mut s: State, asked: Emptying) needs { Folders, Trash, std.sys
         "Emptied the Recycle Bin and freed ${show_size(asked.bin.size)}."
     } catch { NotEmptied { why } => "The Recycle Bin was not emptied. $why" }
     // Even a failure may have deleted some of it.
+    see_bin(mut s)
     let _ = read_again(mut s, bin_folder(s.scan.tree.nodes[0].name))
     count_again(mut s)
 }
@@ -471,7 +497,7 @@ priv fn start(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) needs { Folders, 
     let summary = Summary { progress: scan.progress() }
     let watched: Vec<Watched> = []
     while s.watched.try_pop() is .Some(app) { watched.push(move app) }
-    s = State { watched: move watched, watching: s.watching, fast: move fast, summary, home: s.home.clone(), drives: s.drives.clone(), scan: move scan, scanning: true, rev: s.rev + 1, run: s.run + 1, began: now, laid_out: now }
+    s = State { watched: move watched, watching: s.watching, in_bin: s.in_bin, checking: s.checking, fast: move fast, summary, home: s.home.clone(), drives: s.drives.clone(), scan: move scan, scanning: true, rev: s.rev + 1, run: s.run + 1, began: now, laid_out: now }
     cmds.after(std.time.millis(0), .Step(s.run))
 }
 

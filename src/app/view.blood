@@ -76,7 +76,7 @@ priv fn draw_top(s: State, mut v: ui.View<Msg>) {
         }
         v.space()
         v.text_box("note", ui.tokens.fit(s.note, if tight { 30 } else { 48 }, .Right), .Hug, .Hug, words(mut v, 12.0, ui.FACE_REGULAR, BLOOD_BRIGHT))
-        if !s.scanning { text_action(mut v, "empty", "Empty Recycle Bin...", .EmptyBin) }
+        if !s.scanning && s.in_bin > 0 { text_action(mut v, "empty", "Empty Recycle Bin...", .EmptyBin) }
         text_action(mut v, "rescan", "Rescan", .Rescan)
     }
     rule(mut v, "top_line")
