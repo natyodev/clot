@@ -35,6 +35,12 @@ pub enum Msg {
     ShowOnMap(u32)
     /// Moves the blood while a scan runs. Like `Step`, it names its scan.
     Beat(u64)
+    /// Opens the menu of what to scan, or closes it.
+    Menu
+    /// Moves to a row of that menu.
+    Highlight(u32)
+    /// Scans what that row of the menu names. The row after the last asks for another folder.
+    Scan(u32)
 }
 
 pub struct State {
@@ -43,6 +49,10 @@ pub struct State {
     pub summary: Summary = Summary {}
     /// The top folders of the drives in this computer.
     pub drives: Vec<str> = []
+    /// Folders scanned since the window opened, the latest first. Drives are always in the menu, so not here.
+    pub recent: Vec<str> = []
+    /// The chosen row of the menu of what to scan, while it is open.
+    pub menu: Option<u32> = .None
     pub scan: Scan = Scan.none()
     pub scanning: bool = false
     /// The folder that fills the map.
@@ -72,21 +82,32 @@ priv const STEP_NS: u64 = 20_000_000
 priv const LAYOUT_NS: u64 = 250_000_000
 priv const BEAT_MS: i64 = 33
 priv const ROWS: u64 = 100
+priv const RECENT: u64 = 5
 
 /// Whether a folder has been chosen yet.
 pub fn State.has_folder(s: State) -> bool { s.scan.tree.nodes[0].name != "" }
+
+/// What the menu offers to scan: every drive, then the folders scanned before.
+pub fn State.targets(s: State) -> Vec<str> {
+    let out = s.drives.clone()
+    for path in s.recent { out.push(path.clone()) }
+    out
+}
 
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Folders, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ui.desktop.Host } {
     match msg {
         .Home => if s.home != "" {
             let path = s.home.clone()
-            start(mut s, path, mut cmds)
+            scan_folder(mut s, path, mut cmds)
         }
-        .Pick => if ask_for_folder(mut s) is .Some(path) { start(mut s, path, mut cmds) }
+        .Pick => {
+            s.menu = .None
+            if ask_for_folder(mut s) is .Some(path) { scan_folder(mut s, path, mut cmds) }
+        }
         .Rescan => if s.has_folder() {
             let path = s.scan.tree.nodes[0].name.clone()
             let view = s.view
-            start(mut s, path, mut cmds)
+            scan_folder(mut s, path, mut cmds)
             s.view = view
         }
         .Step(run) => if run == s.run && s.scanning { read_more(mut s, mut cmds) }
@@ -115,12 +136,37 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Folde
             if id != ROOT { s.selected = .Some(id) }
         }
         .Beat(run) => if run == s.run && s.scanning { cmds.after(std.time.millis(BEAT_MS), .Beat(run)) }
+        .Menu => s.menu = if s.menu is .Some(_) { .None } else { .Some(current_row(s)) }
+        .Highlight(row) => s.menu = .Some(row)
+        .Scan(row) => {
+            let targets = s.targets()
+            if row.to_u64() >= targets.len() { return update(mut s, .Pick, mut cmds) }
+            s.menu = .None
+            scan_folder(mut s, targets[row.to_u64()].clone(), mut cmds)
+        }
     }
     if s.scanning && s.beating != s.run {
         s.beating = s.run
         cmds.after(std.time.millis(BEAT_MS), .Beat(s.run))
     }
     fill_rows(mut s)
+}
+
+/// The menu row of the folder on screen, or the first one.
+priv fn current_row(s: State) -> u32 {
+    let targets = s.targets()
+    for i in 0..targets.len() { if targets[i] == s.scan.tree.nodes[0].name { return i.to_u32() } }
+    0
+}
+
+/// Starts a scan and remembers its folder for the menu.
+priv fn scan_folder(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) needs { Folders, std.sys.Fs, std.sys.Clock } {
+    let (run, before) = (s.run, s.recent.clone())
+    start(mut s, path, mut cmds)
+    if s.run == run { return }
+    let root = s.scan.tree.nodes[0].name.clone()
+    if !s.drives.contains(root) { s.recent.push(root.clone()) }
+    for old in before { if old != root && s.recent.len() < RECENT { s.recent.push(old.clone()) } }
 }
 
 /// Works out the rows of the open view once per finished scan, because it walks the whole tree.
