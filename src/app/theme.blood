@@ -32,7 +32,7 @@ pub fn type_color(t: FileType) -> ui.Color {
 }
 
 /// From fresh blood to an old clot.
-priv const CLOT: [u32; 4] = [0xe0303a, 0xae1620, 0x780c16, 0x4a060d]
+priv const CLOT: [u32; 4] = [0xb51a26, 0x7a0d18, 0x46060f, 0x1e0206]
 /// The shares of a folder where the color starts and stops getting darker.
 priv const FRESH: f64 = 0.0004
 priv const OLD: f64 = 0.12
