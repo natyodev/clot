@@ -204,3 +204,11 @@ test "progress is only known for a whole drive" {
     let folder = Scan { tree: Tree.new("C:\\Users"), drive: Drive { total: 500, free: 100 } }
     assert folder.progress() is .None
 }
+
+test "both halves of a Mac's main disk are read, and each folder once" {
+    assert belongs("/Users", 2, 1, 2) && belongs("/System", 1, 1, 2)
+    assert !belongs("/System/Volumes/Data", 2, 1, 2)
+    assert !belongs("/Volumes/Backup", 3, 1, 2)
+    // Anywhere else there is only one half.
+    assert belongs("/home", 1, 1, 1) && !belongs("/mnt/c", 2, 1, 1)
+}
