@@ -1,0 +1,18 @@
+/// Shows items in the system's own file manager. It only ever shows them: Clot often runs as an
+/// administrator, and a program started from here would be one too.
+namespace clot
+
+pub struct NotShown { pub why: str }
+
+pub service FileManager {
+    /// Opens a window on the folder `path`.
+    fn open_folder(path: str) fails { NotShown }
+    /// Opens a window on the folder `path` is in, with `path` selected.
+    fn point_at(path: str) fails { NotShown }
+}
+
+/// For systems whose file manager Clot does not know yet.
+pub layer NoFileManager: FileManager {
+    fn open_folder(_path: str) fails { NotShown } { fail NotShown { why: "Not available on this system yet." } }
+    fn point_at(_path: str) fails { NotShown } { fail NotShown { why: "Not available on this system yet." } }
+}

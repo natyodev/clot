@@ -1,0 +1,43 @@
+/// Shows items in File Explorer. The program started is always Windows' own `explorer.exe`, by
+/// its full path, never the item itself.
+namespace clot
+
+priv const SHOW_NORMALLY: i32 = 1
+/// `ShellExecuteW` answers more than this when it worked.
+priv const SHELL_ERRORS: u64 = 32
+
+priv shareable extern service WinRun {
+    @target(os = "windows")
+    priv fn run(window: u64, verb: Option<WinPtr>, @ptr program: [u16], @ptr words: [u16], folder: Option<WinPtr>, show: i32) -> u64 = "ShellExecuteW";
+    @target(os = "windows")
+    priv fn windows_folder(@ptr mut into: [u16], size: u32) -> u32 = "GetWindowsDirectoryW";
+}
+
+pub layer WinFileManager: FileManager needs { WinRun, std.sys.Fs } {
+    fn open_folder(path: str) fails { NotShown } {
+        // Handed a file, Explorer would open it, and that could start a program.
+        let kind = try { std.sys.Fs.stat(path)?.kind } catch { std.sys.IoError { .. } => .Other }
+        if kind != .Dir { fail NotShown { why: "It is not there any more, or is not a folder." } }
+        start_explorer(folder_words(path)?)?
+    }
+    fn point_at(path: str) fails { NotShown } { start_explorer("/select,${folder_words(path)?}")? }
+}
+
+/// A path as Explorer reads it. A quote right after the slash of `C:\` would not end the path.
+priv fn folder_words(path: str) -> str fails { NotShown } {
+    if path.contains("\"") { fail NotShown { why: "File Explorer cannot read its name." } }
+    if path.ends_with("\\") { path.clone() } else { "\"$path\"" }
+}
+
+priv fn start_explorer(words: str) needs { WinRun } fails { NotShown } {
+    if std.os.target() is .Windows {
+        let buf: Vec<u16> = [0u16 for _ in 0..300]
+        let len = WinRun.windows_folder(mut buf.slice_mut(0, 300), 300).to_u64()
+        let home = if len == 0 || len >= 300 { "" } else { try { std.sys.utf16_slice_to_utf8(buf.view_of()[0..len])? } catch { std.sys.Utf16Invalid { .. } => "" } }
+        if home == "" { fail NotShown { why: "Windows does not say where File Explorer is." } }
+        let program = std.sys.utf8_to_utf16_nul("$home\\explorer.exe")
+        if WinRun.run(0, .None, program.view_of(), std.sys.utf8_to_utf16_nul(words).view_of(), .None, SHOW_NORMALLY) <= SHELL_ERRORS {
+            fail NotShown { why: "File Explorer did not open." }
+        }
+    }
+}
