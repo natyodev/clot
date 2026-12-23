@@ -133,8 +133,8 @@ priv fn draw_scan(s: State, w: f32, mut v: ui.View<Msg>) {
             v.spacer("name", .Fixed(FIELD_X - EDGE - 18.0), .Fixed(1.0))
             v.text_box("what", if known { "Scanning, bleeding it dry" } else { "Scanning, bleeding it dry. Total unknown." }, .Hug, .Hug, words(mut v, 12.5, ui.FACE_REGULAR, INK_MUTED))
             v.space()
-            v.text_box("found", show_size(root.size), .Hug, .Hug, mono)
-            v.text_box("files", "${show_count(root.files)} files", .Hug, .Hug, mono)
+            v.text_box("found", show_size(s.summary.size), .Hug, .Hug, mono)
+            v.text_box("files", "${show_count(s.summary.files)} files", .Hug, .Hug, mono)
             v.text_box("time", show_time(s.summary.millis), .Hug, .Hug, mono)
             if known { v.text_box("share", show_progress(s.summary.progress), .Fixed(46.0), .Hug, v.style(ui.Style { font: ui.Font.aligned(17.0, ui.FACE_MONO, .Right), color: .Some(rgb(0xffffff)) })) }
         }

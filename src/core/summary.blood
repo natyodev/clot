@@ -5,6 +5,9 @@ pub struct Summary {
     /// The whole drive the scanned folder is on. Both are 0 when the system did not say.
     pub drive_total: u64 = 0
     pub drive_free: u64 = 0
+    /// What has been found so far, or in all.
+    pub size: u64 = 0
+    pub files: u64 = 0
     /// Bytes found per file type, in the order of `FILE_TYPES`.
     pub by_type: Vec<u64> = [0, 0, 0, 0, 0, 0]
     /// How long the scan has run, or took.

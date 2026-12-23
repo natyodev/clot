@@ -20,7 +20,7 @@ priv fn Screen.show(mut screen: Screen) {
     let _ = screen.w.step_with(screen.app, mut screen.sh, ui.OutlineText {}, |app, mut v| draw(app.s, mut v))
 }
 
-priv fn Screen.input(mut screen: Screen, ev: ui.Input) needs { Folders, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ui.desktop.Host } {
+priv fn Screen.input(mut screen: Screen, ev: ui.Input) needs { Folders, Volume, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ui.desktop.Host } {
     screen.w.input_with(mut screen.app, ev, |app, mut v| draw(app.s, mut v), |mut app, move msg, move cmds| {
         app.inbox.push(msg)
         cmds
@@ -30,12 +30,12 @@ priv fn Screen.input(mut screen: Screen, ev: ui.Input) needs { Folders, std.sys.
     screen.show()
 }
 
-priv fn Screen.click(mut screen: Screen, x: f32, y: f32) needs { Folders, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ui.desktop.Host } {
+priv fn Screen.click(mut screen: Screen, x: f32, y: f32) needs { Folders, Volume, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ui.desktop.Host } {
     screen.input(.Down { x, y })
     screen.input(.Up { x, y })
 }
 
-priv fn tell(mut s: State, move msg: Msg) needs { Folders, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ui.desktop.Host } {
+priv fn tell(mut s: State, move msg: Msg) needs { Folders, Volume, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ui.desktop.Host } {
     let cmds = ui.Cmds.new<Msg>()
     update(mut s, move msg, mut cmds)
 }
@@ -47,7 +47,7 @@ priv fn make_drive() needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.write("/drive/film.mp4", [0u8 for _ in 0..300_000])?
 }
 
-priv fn scanned(path: str) -> State needs { Folders, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ui.desktop.Host, ui.desktop.MemoryDesktopCtrl } {
+priv fn scanned(path: str) -> State needs { Folders, Volume, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ui.desktop.Host, ui.desktop.MemoryDesktopCtrl } {
     let s = State {}
     ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some([path.clone()]))
     tell(mut s, .Pick)
@@ -62,7 +62,7 @@ priv fn find(s: State, path: str) -> u32 {
 }
 
 test "the menu opens the folder picker and scans the choice" {
-    provide { std.sys.MemFs, PlainFolders, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
         make_drive()?
         let s = State {}
         let screen = Screen.open(move s)
@@ -81,7 +81,7 @@ test "the menu opens the folder picker and scans the choice" {
 }
 
 test "canceling the picker keeps what is on screen" {
-    provide { std.sys.MemFs, PlainFolders, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
         make_drive()?
         let s = scanned("/drive")
         ui.desktop.MemoryDesktopCtrl.push_open_reply(.None)
@@ -91,7 +91,7 @@ test "canceling the picker keeps what is on screen" {
 }
 
 test "a folder that cannot be scanned says why and keeps the old scan" {
-    provide { std.sys.MemFs, PlainFolders, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
         make_drive()?
         let s = scanned("/drive")
         ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/gone"]))
@@ -102,7 +102,7 @@ test "a folder that cannot be scanned says why and keeps the old scan" {
 }
 
 test "a step left over from an older scan does nothing" {
-    provide { std.sys.MemFs, PlainFolders, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
         make_drive()?
         let s = scanned("/drive")
         let old = s.run
@@ -116,7 +116,7 @@ test "a step left over from an older scan does nothing" {
 }
 
 test "a long scan hands control back between steps" {
-    provide { std.sys.MemFs, PlainFolders, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory } {
         std.sys.Clock.Test.set_step(std.time.millis(15))
         for i in 0..BATCH * 3 { std.sys.Fs.make_dir_all("/many/d$i")? }
         std.sys.Fs.write("/many/d7/file", [0u8])?
@@ -134,7 +134,7 @@ test "a long scan hands control back between steps" {
 }
 
 test "the map points, selects, zooms in and goes back up" {
-    provide { std.sys.MemFs, PlainFolders, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
         make_drive()?
         let s = scanned("/drive")
         let work = find(s, "/drive/work")
@@ -162,7 +162,7 @@ test "the map points, selects, zooms in and goes back up" {
 }
 
 test "opening a file zooms into its folder, and the path leads back" {
-    provide { std.sys.MemFs, PlainFolders, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
         make_drive()?
         let s = scanned("/drive")
         let zip = find(s, "/drive/work/deep/data.zip")
@@ -178,7 +178,7 @@ test "opening a file zooms into its folder, and the path leads back" {
 }
 
 test "the main drive is scanned as the window opens" {
-    provide { std.sys.MemFs, PlainFolders, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
         make_drive()?
         let s = State { home: "/drive" }
         tell(mut s, .Home)
@@ -199,7 +199,7 @@ priv fn Screen.shows(screen: Screen, path: [str]) -> bool {
 }
 
 test "each tab fills the window with its own view" {
-    provide { std.sys.MemFs, PlainFolders, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
         make_drive()?
         let s = scanned("/drive")
         let screen = Screen.open(move s)
@@ -216,7 +216,7 @@ test "each tab fills the window with its own view" {
 }
 
 test "the biggest files are found when their tab opens and again after a rescan" {
-    provide { std.sys.MemFs, PlainFolders, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
         make_drive()?
         let s = scanned("/drive")
         assert s.biggest.len() == 0
@@ -231,7 +231,7 @@ test "the biggest files are found when their tab opens and again after a rescan"
 }
 
 test "a click on a row selects it and a double click shows it on the map" {
-    provide { std.sys.MemFs, PlainFolders, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
         make_drive()?
         let s = scanned("/drive")
         let zip = find(s, "/drive/work/deep/data.zip")
@@ -247,7 +247,7 @@ test "a click on a row selects it and a double click shows it on the map" {
 }
 
 test "the vial shows while a scan runs and makes way for the summary" {
-    provide { std.sys.MemFs, PlainFolders, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
         make_drive()?
         let s = State {}
         ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/drive"]))
@@ -279,7 +279,7 @@ test "progress is a percentage only when it is known" {
 }
 
 test "the blood stops moving when the scan is done" {
-    provide { std.sys.MemFs, PlainFolders, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
         make_drive()?
         let s = scanned("/drive")
         tell(mut s, .Rescan)
@@ -297,7 +297,7 @@ test "the blood stops moving when the scan is done" {
 priv fn menu_row(row: u64) -> ui.Id { ui.key("root").child("menu").child("place").child("panel").child("item$row").child("scan") }
 
 test "the menu offers drives first, then folders scanned before, each once" {
-    provide { std.sys.MemFs, PlainFolders, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
         for i in 0..8u64 { std.sys.Fs.make_dir_all("/d$i")? }
         let s = State { home: "/d0", drives: ["/d0", "/d1"] }
         tell(mut s, .Home)
@@ -317,7 +317,7 @@ test "the menu offers drives first, then folders scanned before, each once" {
 }
 
 test "arrow keys and Enter choose from the menu, and Escape only closes it" {
-    provide { std.sys.MemFs, PlainFolders, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
         make_drive()?
         let s = State { home: "/drive", drives: ["/drive", "/drive/work"] }
         tell(mut s, .Home)
@@ -338,7 +338,7 @@ test "arrow keys and Enter choose from the menu, and Escape only closes it" {
 }
 
 test "a click beside the open menu closes it and touches nothing under it" {
-    provide { std.sys.MemFs, PlainFolders, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
         make_drive()?
         let s = scanned("/drive")
         let screen = Screen.open(move s)
@@ -350,5 +350,23 @@ test "a click beside the open menu closes it and touches nothing under it" {
         assert screen.app.s.menu == .None && screen.app.s.selected == .None
         screen.click(700.0, MAP_Y + 200.0)
         assert screen.app.s.selected is .Some(_)
+    }
+}
+
+test "a whole drive is read through its file table, and folder by folder if that stops" {
+    provide { std.sys.MemFs, PlainFolders, TestVolumes, std.sys.Clock.Fixed, std.tasks.PoolTasks, ui.desktop.Host.Memory } {
+        std.sys.Fs.write("/0", make_volume(SHAPES[0]))?
+        let s = State { home: "/" }
+        tell(mut s, .Home)
+        while s.scanning { tell(mut s, .Step(s.run)) }
+        assert s.scan.tree.nodes[0].files == 5
+        assert s.summary.files == 5
+
+        tell(mut s, .Rescan)
+        std.sys.Fs.write("/0", [0u8 for _ in 0..512])?
+        while s.scanning { tell(mut s, .Step(s.run)) }
+        assert s.scan.tree.nodes[0].files == 1
+        assert s.scan.tree.nodes[0].size == 512
+        assert s.summary.files == 1
     }
 }

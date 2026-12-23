@@ -29,7 +29,7 @@ priv fn main_drive() -> str needs { std.sys.Env } {
     }
 }
 
-priv fn open_window(home: str) -> u8 needs { Folders, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ui.WindowHost, ui.desktop.Host } {
+priv fn open_window(home: str) -> u8 needs { Folders, Volume, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ui.WindowHost, ui.desktop.Host } {
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
     let s = State { home: home.clone(), drives: Folders.drives() }

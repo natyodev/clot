@@ -62,20 +62,72 @@ priv struct Table {
 @derive(Copy)
 priv struct Stretch { record: u64, disk: u64, bytes: u64 }
 
-/// Scans the drive whose top folder is `root`. `.None` when it cannot be read this way, so the
-/// caller can scan folder by folder instead.
-pub fn Scan.of_drive(root: str) -> Option<Scan> needs { Volume, Folders, std.tasks.Tasks } {
+/// A scan of a whole drive that is under way. Nothing stays open between its steps.
+pub struct FastScan {
+    priv root: str
+    priv layout: Layout
+    priv records: u64
+    priv stretches: Vec<Stretch>
+    priv next: u64 = 0
+    priv batches: Vec<Batch> = []
+    /// What has been found so far. Items whose record overflowed only count at the end.
+    pub size: u64 = 0
+    pub files: u64 = 0
+}
+
+@derive(Copy, Eq)
+pub enum FastStep { More, Done, Failed }
+
+/// Finds the file table of the drive whose top folder is `root`. `.None` when it cannot be read
+/// this way, so the caller can scan folder by folder instead.
+pub fn FastScan.start(root: str) -> Option<FastScan> needs { Volume } {
     if !is_drive_root(root) { return .None }
     let r = Reader.open(root, CHUNK) ?? { return .None }
     let table = find_table(mut r)
     Volume.close(r.handle)
     let .Some((l, t)) = table else { return .None }
     let stretches = plan_reads(l, t) ?? { return .None }
-    let next = std.sync.Atomic.new<u64>(0)
+    .Some(FastScan { root: root.clone(), layout: l, records: t.bytes / l.record, stretches })
+}
+
+/// Reads on every thread for about `ns`, and at least one stretch.
+pub fn FastScan.step(mut f: FastScan, ns: u64) -> FastStep needs { Volume, std.sys.Clock, std.tasks.Tasks } {
+    let until = std.sys.Clock.now() + ns
+    let next = std.sync.Atomic.new<u64>(f.next)
     let failed = std.sync.Atomic.new<bool>(false)
-    let batches = std.tasks.run_workers(std.tasks.Tasks.width(), |_w| read_stretches(root, l, stretches.view_of(), next, failed))
-    if failed.load(.Acquire) { return .None }
-    build(root, batches, t.bytes / l.record)
+    let (root, l, all) = (f.root.clone(), f.layout, f.stretches.view_of())
+    let found = std.tasks.run_workers(std.tasks.Tasks.width(), |_w| read_stretches(root, l, all, next, failed, until))
+    if failed.load(.Acquire) { return .Failed }
+    while found.len() > 0 {
+        let b = found.pop() ?? { break }
+        for e in b.big { f.size += e.size }
+        for e in b.small { f.size += e.size }
+        f.files += b.big.len() + b.small.len()
+        f.batches.push(move b)
+    }
+    f.next = std.num.min<u64>(next.load(.Acquire), f.stretches.len())
+    if f.next < f.stretches.len() { .More } else { .Done }
+}
+
+/// How much of the table has been read, from 0 to 1.
+pub fn FastScan.progress(f: FastScan) -> f32 {
+    if f.stretches.len() == 0 { 1.0 } else { f.next.to_f32() / f.stretches.len().to_f32() }
+}
+
+/// Puts the folder tree together, once every step is done.
+pub fn FastScan.finish(move f: FastScan) -> Option<Scan> needs { Folders } { build(f.root, f.batches, f.records) }
+
+/// Scans a whole drive in one go. `.None` when it cannot be read this way.
+pub fn Scan.of_drive(root: str) -> Option<Scan> needs { Volume, Folders, std.sys.Clock, std.tasks.Tasks } {
+    let f = FastScan.start(root) ?? { return .None }
+    while true {
+        match f.step(1_000_000_000) {
+            .More => {}
+            .Done => return f.finish()
+            .Failed => return .None
+        }
+    }
+    .None
 }
 
 /// Finds every part of the table, and which of its records are in use.
@@ -215,8 +267,8 @@ priv fn is_used(used: Vec<u8>, record: u64, count: u64) -> bool {
     false
 }
 
-/// One thread's share: takes the next stretch until none is left.
-priv fn read_stretches(root: str, l: Layout, all: [Stretch], next: std.sync.Atomic<u64>, failed: std.sync.Atomic<bool>) -> Batch needs { Volume } {
+/// One thread's share: takes the next stretch until none is left or the time is up.
+priv fn read_stretches(root: str, l: Layout, all: [Stretch], next: std.sync.Atomic<u64>, failed: std.sync.Atomic<bool>, until: u64) -> Batch needs { Volume, std.sys.Clock } {
     let out = Batch {}
     let r = Reader.open(root, CHUNK) ?? {
         failed.store(true, .Release)
@@ -239,6 +291,7 @@ priv fn read_stretches(root: str, l: Layout, all: [Stretch], next: std.sync.Atom
                 out.unreadable += 1
             }
         }
+        if std.sys.Clock.now() >= until { break }
     }
     Volume.close(r.handle)
     out

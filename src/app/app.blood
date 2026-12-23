@@ -55,6 +55,8 @@ pub struct State {
     pub menu: Option<u32> = .None
     pub scan: Scan = Scan.none()
     pub scanning: bool = false
+    /// Reads the drive's file table instead, while that works. Only administrators can on Windows.
+    priv fast: Option<FastScan> = .None
     /// The folder that fills the map.
     pub folder: u32 = ROOT
     pub selected: Option<u32> = .None
@@ -79,6 +81,8 @@ pub struct State {
 priv const BATCH: u64 = 1024
 /// How long one step reads before the window gets a turn, and how often the map catches up.
 priv const STEP_NS: u64 = 20_000_000
+/// Longer, because every step of the fast scan opens the drive again on each thread.
+priv const FAST_STEP_NS: u64 = 60_000_000
 priv const LAYOUT_NS: u64 = 250_000_000
 priv const BEAT_MS: i64 = 33
 priv const ROWS: u64 = 100
@@ -94,7 +98,7 @@ pub fn State.targets(s: State) -> Vec<str> {
     out
 }
 
-pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Folders, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ui.desktop.Host } {
+pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Folders, Volume, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ui.desktop.Host } {
     match msg {
         .Home => if s.home != "" {
             let path = s.home.clone()
@@ -160,7 +164,7 @@ priv fn current_row(s: State) -> u32 {
 }
 
 /// Starts a scan and remembers its folder for the menu.
-priv fn scan_folder(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) needs { Folders, std.sys.Fs, std.sys.Clock } {
+priv fn scan_folder(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) needs { Folders, Volume, std.sys.Fs, std.sys.Clock } {
     let (run, before) = (s.run, s.recent.clone())
     start(mut s, path, mut cmds)
     if s.run == run { return }
@@ -210,7 +214,7 @@ priv fn ask_for_folder(mut s: State) -> Option<str> needs { ui.desktop.Host } {
     if paths.len() == 0 { .None } else { .Some(paths[0].clone()) }
 }
 
-priv fn start(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) needs { Folders, std.sys.Fs, std.sys.Clock } {
+priv fn start(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) needs { Folders, Volume, std.sys.Fs, std.sys.Clock } {
     let scan = try { Scan.start(path)? } catch {
         std.sys.IoError { kind, path: at } => {
             s.note = "Cannot scan $at: $kind"
@@ -218,24 +222,48 @@ priv fn start(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) needs { Folders, 
         }
     }
     let now = std.sys.Clock.now()
-    s = State { home: s.home.clone(), drives: s.drives.clone(), scan: move scan, scanning: true, rev: s.rev + 1, run: s.run + 1, began: now, laid_out: now }
+    let fast = FastScan.start(scan.tree.nodes[0].name)
+    s = State { fast: move fast, home: s.home.clone(), drives: s.drives.clone(), scan: move scan, scanning: true, rev: s.rev + 1, run: s.run + 1, began: now, laid_out: now }
     cmds.after(std.time.millis(0), .Step(s.run))
 }
 
-priv fn read_more(mut s: State, mut cmds: ui.Cmds<Msg>) needs { Folders, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
-    let from = std.sys.Clock.now()
-    let now = from
-    while s.scanning && now - from < STEP_NS {
-        s.scanning = s.scan.step(BATCH)
-        now = std.sys.Clock.now()
+priv fn read_more(mut s: State, mut cmds: ui.Cmds<Msg>) needs { Folders, Volume, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    if s.fast.take() is .Some(f) {
+        read_table(mut s, move f)
+    } else {
+        let until = std.sys.Clock.now() + STEP_NS
+        while s.scanning && std.sys.Clock.now() < until { s.scanning = s.scan.step(BATCH) }
+        sum_up(mut s)
     }
-    s.summary = Summary {
-        drive_total: s.scan.drive.total, drive_free: s.scan.drive.free, by_type: s.scan.by_type.clone(),
-        millis: (now - s.began) / 1_000_000, progress: s.scan.progress(),
-    }
+    let now = std.sys.Clock.now()
+    s.summary.millis = (now - s.began) / 1_000_000
     if !s.scanning || now - s.laid_out >= LAYOUT_NS {
         s.laid_out = now
         s.rev += 1
     }
     if s.scanning { cmds.after(std.time.millis(0), .Step(s.run)) }
+}
+
+/// One step of the fast scan. If the drive stops answering, the scan folder by folder takes over.
+priv fn read_table(mut s: State, move f: FastScan) needs { Folders, Volume, std.sys.Clock, std.tasks.Tasks } {
+    match f.step(FAST_STEP_NS) {
+        .More => {
+            s.summary = Summary { size: f.size, files: f.files, progress: .Some(f.progress()) }
+            s.fast = .Some(move f)
+        }
+        .Done => if f.finish() is .Some(done) {
+            s.scan = move done
+            s.scanning = false
+            sum_up(mut s)
+        }
+        .Failed => {}
+    }
+}
+
+priv fn sum_up(mut s: State) {
+    let root = s.scan.tree.nodes[0]
+    s.summary = Summary {
+        drive_total: s.scan.drive.total, drive_free: s.scan.drive.free, size: root.size, files: root.files,
+        by_type: s.scan.by_type.clone(), progress: s.scan.progress(),
+    }
 }

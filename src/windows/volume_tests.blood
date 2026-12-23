@@ -142,9 +142,10 @@ priv fn make_volume(shape: Shape) -> Vec<u8> {
     drive
 }
 
-/// Drives kept in files called `/0`, `/1` and so on, one for each of `SHAPES`.
+/// Drives kept in files called `/0`, `/1` and so on, one for each of `SHAPES`. `/` is the first.
 priv layer TestVolumes: Volume needs { std.sys.Fs } {
     fn open(root: str) -> Option<u64> {
+        if root == "/" { return .Some(0) }
         for i in 0..SHAPES.len() { if root.starts_with(["C", "D", "E", "F", "G"][i]) { return .Some(i) } }
         .None
     }
@@ -159,7 +160,7 @@ priv layer TestVolumes: Volume needs { std.sys.Fs } {
 }
 
 /// Scans one of the drives and checks it against what `make_volume` put there.
-priv fn check_drive(root: str, shape: Shape) needs { Volume, Folders, std.tasks.Tasks } {
+priv fn check_drive(root: str, shape: Shape) needs { Volume, Folders, std.sys.Clock, std.tasks.Tasks } {
     let .Some(s) = Scan.of_drive(root) else {
         assert root == "a drive that can be read"
         return
@@ -178,35 +179,63 @@ priv fn check_drive(root: str, shape: Shape) needs { Volume, Folders, std.tasks.
 }
 
 test "a common drive with 512-byte sectors is read" {
-    provide { std.sys.MemFs, PlainFolders, TestVolumes, std.tasks.PoolTasks } {
+    provide { std.sys.MemFs, PlainFolders, TestVolumes, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
         std.sys.Fs.write("/0", make_volume(SHAPES[0]))?
         check_drive("C:\\", SHAPES[0])
     }
 }
 
 test "a drive with 4096-byte sectors and records is read" {
-    provide { std.sys.MemFs, PlainFolders, TestVolumes, std.tasks.PoolTasks } {
+    provide { std.sys.MemFs, PlainFolders, TestVolumes, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
         std.sys.Fs.write("/1", make_volume(SHAPES[1]))?
         check_drive("D:\\", SHAPES[1])
     }
 }
 
 test "a drive with big clusters is read" {
-    provide { std.sys.MemFs, PlainFolders, TestVolumes, std.tasks.PoolTasks } {
+    provide { std.sys.MemFs, PlainFolders, TestVolumes, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
         std.sys.Fs.write("/2", make_volume(SHAPES[2]))?
         check_drive("E:\\", SHAPES[2])
     }
 }
 
 test "a drive with clusters smaller than a record is read" {
-    provide { std.sys.MemFs, PlainFolders, TestVolumes, std.tasks.PoolTasks } {
+    provide { std.sys.MemFs, PlainFolders, TestVolumes, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
         std.sys.Fs.write("/4", make_volume(SHAPES[4]))?
         check_drive("G:\\", SHAPES[4])
     }
 }
 
+test "a scan in many short steps finds the same as one long one" {
+    provide { std.sys.MemFs, PlainFolders, TestVolumes, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        std.sys.Fs.write("/0", make_volume(SHAPES[0]))?
+        let .Some(whole) = Scan.of_drive("C:\\") else { assert false; return }
+        let .Some(f) = FastScan.start("C:\\") else { assert false; return }
+        let last = f.progress()
+        assert last == 0.0
+        while f.step(0) == .More {
+            assert f.progress() > last
+            last = f.progress()
+        }
+        assert f.progress() == 1.0
+        assert f.files > 0
+        let .Some(s) = f.finish() else { assert false; return }
+        assert s.tree.nodes.len() == whole.tree.nodes.len()
+        assert s.tree.nodes[0].size == whole.tree.nodes[0].size
+    }
+}
+
+test "a drive that stops answering fails the scan" {
+    provide { std.sys.MemFs, PlainFolders, TestVolumes, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        std.sys.Fs.write("/0", make_volume(SHAPES[0]))?
+        let .Some(f) = FastScan.start("C:\\") else { assert false; return }
+        std.sys.Fs.write("/0", [0u8 for _ in 0..512])?
+        assert f.step(0) == .Failed
+    }
+}
+
 test "the list of used records is obeyed, and without one the table is read whole" {
-    provide { std.sys.MemFs, PlainFolders, TestVolumes, std.tasks.PoolTasks } {
+    provide { std.sys.MemFs, PlainFolders, TestVolumes, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
         std.sys.Fs.write("/3", make_volume(SHAPES[3]))?
         // An all-zero list claims nothing is in use, so nothing but the top folder is there.
         let .Some(s) = Scan.of_drive("F:\\") else {
@@ -219,7 +248,7 @@ test "the list of used records is obeyed, and without one the table is read whol
 }
 
 test "drives that cannot be read this way are refused, not guessed" {
-    provide { std.sys.MemFs, PlainFolders, TestVolumes, std.tasks.PoolTasks } {
+    provide { std.sys.MemFs, PlainFolders, TestVolumes, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
         std.sys.Fs.write("/0", make_volume(SHAPES[0]))?
         assert Scan.of_drive("Z:\\") is .None
         assert Scan.of_drive("C:\\Users") is .None
