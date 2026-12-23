@@ -23,15 +23,14 @@ priv const ROUND: u64 = 4096
 /// An open drive and the memory it is read into.
 priv struct Reader { handle: u64, buf: Vec<u8>, from: u64 }
 
-/// Opens a drive, and finds where in the memory a round address is by trying: Windows refuses a
-/// read into any other.
-priv fn Reader.open(root: str, room: u64) -> Option<Reader> needs { Volume } {
-    let r = Reader { handle: Volume.open(root) ?? { return .None }, buf: Vec.filled(room + ROUND * 2, 0u8), from: 0 }
+/// Sets memory aside for an open drive, and finds where in it a round address is by trying:
+/// Windows refuses a read into any other.
+priv fn Reader.new(handle: u64, room: u64) -> Option<Reader> needs { Volume } {
+    let r = Reader { handle, buf: Vec.filled(room + ROUND * 2, 0u8), from: 0 }
     while r.from < ROUND {
         if Volume.read(r.handle, 0, mut r.buf.slice_mut(r.from, r.from + ROUND)) { return .Some(r) }
         r.from += 16
     }
-    Volume.close(r.handle)
     .None
 }
 
@@ -62,9 +61,12 @@ priv struct Table {
 @derive(Copy)
 priv struct Stretch { record: u64, disk: u64, bytes: u64 }
 
-/// A scan of a whole drive that is under way. Nothing stays open between its steps.
+/// A scan of a whole drive that is under way. `close` it when it is given up before the end.
 pub struct FastScan {
     priv root: str
+    /// The open drive, once for each thread. They stay open for the whole scan, because Windows
+    /// holds up every program that uses the drive while it opens one.
+    priv handles: Vec<u64>
     priv layout: Layout
     priv records: u64
     priv stretches: Vec<Stretch>
@@ -80,14 +82,31 @@ pub enum FastStep { More, Done, Failed }
 
 /// Finds the file table of the drive whose top folder is `root`. `.None` when it cannot be read
 /// this way, so the caller can scan folder by folder instead.
-pub fn FastScan.start(root: str) -> Option<FastScan> needs { Volume } {
+pub fn FastScan.start(root: str) -> Option<FastScan> needs { Volume, std.tasks.Tasks } {
     if !is_drive_root(root) { return .None }
-    let r = Reader.open(root, CHUNK) ?? { return .None }
-    let table = find_table(mut r)
-    Volume.close(r.handle)
-    let .Some((l, t)) = table else { return .None }
+    let handles: Vec<u64> = []
+    while handles.len() < std.tasks.Tasks.width() { handles.push(Volume.open(root) ?? { break }) }
+    if handles.len() == 0 { return .None }
+    let plan = plan_scan(handles[0])
+    let .Some((l, records, stretches)) = plan else {
+        close_all(handles)
+        return .None
+    }
+    .Some(FastScan { root: root.clone(), handles, layout: l, records, stretches })
+}
+
+priv fn plan_scan(handle: u64) -> Option<(Layout, u64, Vec<Stretch>)> needs { Volume } {
+    let r = Reader.new(handle, CHUNK) ?? { return .None }
+    let .Some((l, t)) = find_table(mut r) else { return .None }
     let stretches = plan_reads(l, t) ?? { return .None }
-    .Some(FastScan { root: root.clone(), layout: l, records: t.bytes / l.record, stretches })
+    .Some((l, t.bytes / l.record, stretches))
+}
+
+priv fn close_all(handles: Vec<u64>) needs { Volume } { for h in handles { Volume.close(h) } }
+
+pub fn FastScan.close(mut f: FastScan) needs { Volume } {
+    close_all(f.handles)
+    f.handles = []
 }
 
 /// Reads on every thread for about `ns`, and at least one stretch.
@@ -95,8 +114,8 @@ pub fn FastScan.step(mut f: FastScan, ns: u64) -> FastStep needs { Volume, std.s
     let until = std.sys.Clock.now() + ns
     let next = std.sync.Atomic.new<u64>(f.next)
     let failed = std.sync.Atomic.new<bool>(false)
-    let (root, l, all) = (f.root.clone(), f.layout, f.stretches.view_of())
-    let found = std.tasks.run_workers(std.tasks.Tasks.width(), |_w| read_stretches(root, l, all, next, failed, until))
+    let (handles, l, all) = (f.handles.view_of(), f.layout, f.stretches.view_of())
+    let found = std.tasks.run_workers(f.handles.len(), |w| read_stretches(handles[w], l, all, next, failed, until))
     if failed.load(.Acquire) { return .Failed }
     while found.len() > 0 {
         let b = found.pop() ?? { break }
@@ -115,7 +134,11 @@ pub fn FastScan.progress(f: FastScan) -> f32 {
 }
 
 /// Puts the folder tree together, once every step is done.
-pub fn FastScan.finish(move f: FastScan) -> Option<Scan> needs { Folders } { build(f.root, f.batches, f.records) }
+pub fn FastScan.finish(move f: FastScan) -> Option<Scan> needs { Volume, Folders } {
+    let FastScan { root, handles, batches, records, .. } = f
+    close_all(handles)
+    build(root, batches, records)
+}
 
 /// Scans a whole drive in one go. `.None` when it cannot be read this way.
 pub fn Scan.of_drive(root: str) -> Option<Scan> needs { Volume, Folders, std.sys.Clock, std.tasks.Tasks } {
@@ -124,7 +147,10 @@ pub fn Scan.of_drive(root: str) -> Option<Scan> needs { Volume, Folders, std.sys
         match f.step(1_000_000_000) {
             .More => {}
             .Done => return f.finish()
-            .Failed => return .None
+            .Failed => {
+                f.close()
+                return .None
+            }
         }
     }
     .None
@@ -268,9 +294,9 @@ priv fn is_used(used: Vec<u8>, record: u64, count: u64) -> bool {
 }
 
 /// One thread's share: takes the next stretch until none is left or the time is up.
-priv fn read_stretches(root: str, l: Layout, all: [Stretch], next: std.sync.Atomic<u64>, failed: std.sync.Atomic<bool>, until: u64) -> Batch needs { Volume, std.sys.Clock } {
+priv fn read_stretches(handle: u64, l: Layout, all: [Stretch], next: std.sync.Atomic<u64>, failed: std.sync.Atomic<bool>, until: u64) -> Batch needs { Volume, std.sys.Clock } {
     let out = Batch {}
-    let r = Reader.open(root, CHUNK) ?? {
+    let r = Reader.new(handle, CHUNK) ?? {
         failed.store(true, .Release)
         return out
     }
@@ -293,7 +319,6 @@ priv fn read_stretches(root: str, l: Layout, all: [Stretch], next: std.sync.Atom
         }
         if std.sys.Clock.now() >= until { break }
     }
-    Volume.close(r.handle)
     out
 }
 

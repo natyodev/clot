@@ -81,7 +81,7 @@ pub struct State {
 priv const BATCH: u64 = 1024
 /// How long one step reads before the window gets a turn, and how often the map catches up.
 priv const STEP_NS: u64 = 20_000_000
-/// Longer, because every step of the fast scan opens the drive again on each thread.
+/// Longer, because the threads wait for each other at the end of every step.
 priv const FAST_STEP_NS: u64 = 60_000_000
 priv const LAYOUT_NS: u64 = 250_000_000
 priv const BEAT_MS: i64 = 33
@@ -164,7 +164,7 @@ priv fn current_row(s: State) -> u32 {
 }
 
 /// Starts a scan and remembers its folder for the menu.
-priv fn scan_folder(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) needs { Folders, Volume, std.sys.Fs, std.sys.Clock } {
+priv fn scan_folder(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) needs { Folders, Volume, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let (run, before) = (s.run, s.recent.clone())
     start(mut s, path, mut cmds)
     if s.run == run { return }
@@ -214,7 +214,7 @@ priv fn ask_for_folder(mut s: State) -> Option<str> needs { ui.desktop.Host } {
     if paths.len() == 0 { .None } else { .Some(paths[0].clone()) }
 }
 
-priv fn start(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) needs { Folders, Volume, std.sys.Fs, std.sys.Clock } {
+priv fn start(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) needs { Folders, Volume, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let scan = try { Scan.start(path)? } catch {
         std.sys.IoError { kind, path: at } => {
             s.note = "Cannot scan $at: $kind"
@@ -222,6 +222,7 @@ priv fn start(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) needs { Folders, 
         }
     }
     let now = std.sys.Clock.now()
+    if s.fast.take() is .Some(old) { old.close() }
     let fast = FastScan.start(scan.tree.nodes[0].name)
     s = State { fast: move fast, home: s.home.clone(), drives: s.drives.clone(), scan: move scan, scanning: true, rev: s.rev + 1, run: s.run + 1, began: now, laid_out: now }
     cmds.after(std.time.millis(0), .Step(s.run))
@@ -256,7 +257,7 @@ priv fn read_table(mut s: State, move f: FastScan) needs { Folders, Volume, std.
             s.scanning = false
             sum_up(mut s)
         }
-        .Failed => {}
+        .Failed => f.close()
     }
 }
 
