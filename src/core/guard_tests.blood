@@ -1,0 +1,91 @@
+namespace clot
+
+/// The answer for a path that really is where it says, in a scan of all of `C:`.
+priv fn refused(path: str) -> bool { why_refused(path, path, "C:\\", home_keep()) is .Some(_) }
+
+priv fn home_keep() -> Keep { Keep { windows: "E:\\WinNT", folders: ["F:\\People\\Zoë", "F:\\People\\Zoë\\Data\\Local"] } }
+
+test "drives and system folders stay, however they are written" {
+    for path in [
+        "C:\\", "C:/", "c:\\", "D:\\", "D:\\\\", "C:\\.", "C:\\Users\\..",
+        "C:\\Windows", "c:\\windows", "C:\\WINDOWS\\", "c:/Windows/", "C:\\\\Windows", "C:\\Users\\..\\Windows", "C:\\.\\windows\\.",
+        "C:\\Windows\\System32", "C:\\WINDOWS\\Temp\\old.log", "D:\\Windows\\Installer",
+        "C:\\Program Files", "C:\\PROGRAM FILES (X86)\\", "C:\\ProgramData", "C:\\Users", "C:\\users\\",
+        "C:\\$$Recycle.Bin", "D:\\$$RECYCLE.BIN\\S-1-5-21\\$$R1.exe", "C:\\System Volume Information", "C:\\Recovery\\WindowsRE",
+        "C:\\Boot", "C:\\EFI", "C:\\pagefile.sys", "C:\\HIBERFIL.SYS", "C:\\swapfile.sys", "C:\\bootmgr",
+    ] { assert refused(path) }
+}
+
+test "home folders of any name stay, and so does AppData, but not what is in them" {
+    for name in ["Adam", "Zoë", "Public", "a.b", "日本", "x y"] {
+        for path in ["", "\\", "\\AppData", "\\appdata\\", "\\AppData\\Local", "\\APPDATA\\LOCALLOW", "\\AppData\\Roaming\\", "\\Documents\\.."] {
+            assert refused("C:\\Users\\$name$path")
+            assert refused("D:\\USERS\\$name$path")
+        }
+        for path in ["\\Documents", "\\Downloads\\film.mp4", "\\AppData\\Local\\Discord", "\\AppData\\Local\\Programs\\Editor", "\\.gradle"] {
+            assert !refused("C:\\Users\\$name$path")
+        }
+    }
+}
+
+test "apps, games and own folders may go" {
+    for path in [
+        "C:\\Program Files\\Adobe", "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Hades", "C:\\ProgramData\\Old App", "D:\\Games\\", "D:\\film.mp4",
+        "C:\\Windows Kits", "C:\\Windows.old\\Users", "D:\\Backup\\Windows", "D:\\Backup\\Users\\Adam", "C:\\Users2", "D:\\Boot Camp",
+    ] { assert !refused(path) }
+}
+
+test "the scanned folder and everything around it stay" {
+    for scanned in ["D:\\Work\\Films", "d:/work/films/", "D:\\WORK\\Films\\"] {
+        for path in ["D:\\Work\\Films", "d:\\work\\films\\", "D:\\Work"] { assert why_refused(path, path, scanned, Keep {}) is .Some(_) }
+        assert why_refused("D:\\Work\\Films\\Raw", "D:\\Work\\Films\\Raw", scanned, Keep {}) is .None
+        assert why_refused("D:\\Work\\Films2", "D:\\Work\\Films2", scanned, Keep {}) is .None
+    }
+}
+
+test "folders this computer keeps elsewhere stay, with whatever they are in" {
+    for path in ["E:\\WinNT", "e:\\winnt\\system32\\drivers", "F:\\People\\Zoë", "F:\\People", "F:\\people\\Zoë\\data", "F:\\People\\Zoë\\Data\\Local"] { assert refused(path) }
+    for path in ["E:\\WinNT2", "F:\\People\\Zoë\\Pictures", "F:\\People\\Ann", "F:\\People\\Zoë\\Data\\Local\\App"] { assert !refused(path) }
+}
+
+test "short names and links are judged by where they lead" {
+    for (shown, real) in [
+        ("C:\\PROGRA~1", "C:\\Program Files"),
+        ("C:\\Users\\ADAMSP~1", "C:\\Users\\Adam Spam"),
+        ("C:\\DOCUME~1\\Letters", "C:\\Documents\\Letters"),
+        ("C:\\Games\\link", "C:\\Windows"),
+        ("C:\\Games\\link", "D:\\Elsewhere"),
+        ("C:\\Games\\link\\save", "C:\\Games\\other\\save"),
+        ("C:\\Games\\far", "\\\\server\\share\\far"),
+        ("/data/link", "/data/other"),
+        ("/data/Link", "/data/link"),
+    ] { assert why_refused(shown, real, "C:\\", Keep {}) is .Some(_) }
+    // Only the capitals or a slash differ, so it is the same folder.
+    assert why_refused("c:\\games\\PORTAL\\", "C:\\Games\\Portal", "C:\\", Keep {}) is .None
+}
+
+test "names Windows would read as another item are refused" {
+    for name in ["Files.", "Files ", "Files...", "*", "a?b", "a:stream", "a\"b", "a|b", "a<b", "tab\tname", "sub\\..\\other", ".\\x", "Files.\\inside", "Files \\inside"] {
+        assert refused("C:\\Games\\$name")
+    }
+    for name in [".hidden", "a.b", "a b", "a..b", "100%", "it's", "(1)", "ünï"] { assert !refused("C:\\Games\\$name") }
+}
+
+test "only full paths on a drive are accepted" {
+    for path in ["", "C:", "C:Games", "Games", "\\Games", "\\\\server\\share\\x", "//server/share/x", "\\\\?\\C:\\Games", "\\\\.\\C:", "1:\\x", ".", ".."] { assert refused(path) }
+}
+
+test "system folders of other systems stay" {
+    let keep = Keep { folders: ["/srv/people/ann"] }
+    for path in ["/", "/home", "/home/", "/home/ann", "/usr", "/usr/share/x", "/etc/passwd", "/var", "/boot", "/tmp", "/Users", "/Users/ann/", "/Library", "/System/Library", "/mnt/c", "/media/ann/USB", "/Volumes/Disk", "/srv/people", "/home/ann/.."] {
+        assert why_refused(path, path, "/", keep) is .Some(_)
+    }
+    for path in ["/home/ann/Videos", "/Users/ann/Movies/x.mov", "/data/games", "/opt/app", "/Applications/Old.app"] {
+        assert why_refused(path, path, "/", keep) is .None
+    }
+}
+
+test "installed programs are recognized" {
+    for path in ["C:\\Program Files\\Adobe", "c:/program files (x86)/Steam/x.dll", "C:\\Users\\Ann\\AppData\\Local\\Programs\\Editor"] { assert is_installed(path) }
+    for path in ["C:\\Program Files", "D:\\Games\\Portal", "C:\\Users\\Ann\\AppData\\Local\\Programs", "C:\\Users\\Ann\\AppData\\Local\\Chat", "/Program Files/x/y"] { assert !is_installed(path) }
+}

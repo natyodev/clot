@@ -1,0 +1,142 @@
+/// Decides which items may never be moved to the Recycle Bin. Only looks at paths, so every rule
+/// can be tested without a drive. When in doubt the answer is no.
+namespace clot
+
+/// Folders of this computer that must stay, wherever they are.
+pub struct Keep {
+    /// The folder Windows is in. Everything inside it stays too.
+    pub windows: str = ""
+    /// Neither these nor anything they are in may go. What is inside them may.
+    pub folders: Vec<str> = []
+}
+
+/// Why the item must stay, or `.None` when it may go. `shown` is the path on screen, `real` is
+/// where the system says that is, with links followed and short names written out.
+pub fn why_refused(shown: str, real: str, scanned: str, keep: Keep) -> Option<str> {
+    if shown.starts_with("\\\\") || shown.starts_with("//") { return .Some("Not on a drive of this computer.") }
+    if !is_full(shown) || !is_full(real) { return .Some("Its path is not complete.") }
+    if why_kept(shown, scanned, keep) is .Some(why) { return .Some(why) }
+    if why_kept(real, scanned, keep) is .Some(why) { return .Some(why) }
+    if has_odd_name(shown) { return .Some("Its name could be mistaken for another.") }
+    if !is_same_place(shown, real) { return .Some("A link leads somewhere else.") }
+    .None
+}
+
+/// Why nothing at `path` may go, whatever it is.
+priv fn why_kept(path: str, scanned: str, keep: Keep) -> Option<str> {
+    if why_protected(path) is .Some(why) { return .Some(why) }
+    match is_within(path, scanned) {
+        .Same => return .Some("This is the scanned folder.")
+        .Around => return .Some("The scanned folder is inside it.")
+        .Inside | .Apart => {}
+    }
+    if keep.windows != "" && is_within(path, keep.windows) != .Apart { return .Some("Windows needs this.") }
+    for folder in keep.folders {
+        if folder != "" && is_within(path, folder) is .Same | .Around { return .Some("This computer needs this folder.") }
+    }
+    .None
+}
+
+/// Whether a path is a program's own folder, or in one, which Windows can uninstall properly.
+pub fn is_installed(path: str) -> bool {
+    let p = parts_of(path)
+    if p.len() < 3 || !is_windows(path) { return false }
+    p[1] is "program files" | "program files (x86)" || p.len() > 6 && p[1] == "users" && p[3] == "appdata" && p[4] == "local" && p[5] == "programs"
+}
+
+/// Judges a path by its names alone. The first part is the drive, or nothing on other systems.
+priv fn why_protected(path: str) -> Option<str> {
+    let p = parts_of(path)
+    if p.len() == 1 { return .Some("This is a whole drive.") }
+    if !is_windows(path) { return why_protected_posix(p) }
+    if is_system_top(p[1]) { return .Some("Windows needs this.") }
+    if p.len() == 2 && p[1] is "program files" | "program files (x86)" | "programdata" { return .Some("Every installed program needs this.") }
+    if p[1] != "users" { return .None }
+    if p.len() == 2 { return .Some("Everyone's files are in here.") }
+    if p.len() == 3 { return .Some("This is a home folder.") }
+    if p[3] == "appdata" && (p.len() == 4 || p.len() == 5 && p[4] is "local" | "locallow" | "roaming") {
+        return .Some("Apps keep their settings here.")
+    }
+    .None
+}
+
+priv fn why_protected_posix(p: Vec<str>) -> Option<str> {
+    if is_posix_system_top(p[1]) { return .Some("The system needs this.") }
+    if p.len() == 2 && is_posix_top(p[1]) { return .Some("The system needs this folder.") }
+    if p.len() == 3 && p[1] is "home" | "users" { return .Some("This is a home folder.") }
+    if p.len() <= 4 && p[1] is "mnt" | "media" | "volumes" { return .Some("This may be a whole drive.") }
+    .None
+}
+
+/// Belongs to Windows at the top of any drive, with everything in it.
+priv fn is_system_top(name: str) -> bool {
+    name is "windows" | "$$recycle.bin" | "system volume information" | "recovery" | "boot" | "efi"
+        | "pagefile.sys" | "hiberfil.sys" | "swapfile.sys" | "bootmgr" | "bootnxt" | "documents and settings"
+}
+
+/// The same for Linux and Mac.
+priv fn is_posix_system_top(name: str) -> bool {
+    name is "usr" | "etc" | "var" | "boot" | "bin" | "sbin" | "lib" | "lib32" | "lib64" | "dev" | "proc" | "sys" | "run" | "snap" | "system" | "private"
+}
+
+/// Has to stay itself, though what is in it may go.
+priv fn is_posix_top(name: str) -> bool {
+    name is "home" | "users" | "root" | "opt" | "srv" | "tmp" | "mnt" | "media" | "volumes" | "library" | "applications" | "network"
+}
+
+priv fn is_windows(path: str) -> bool { path.len() >= 2 && path.byte(1) == 58 }
+
+/// Whether a path starts at the top of a drive: `C:\` or `/`.
+priv fn is_full(path: str) -> bool {
+    if !is_windows(path) { return path.starts_with("/") }
+    let letter = path.byte(0) | 32
+    path.len() >= 3 && letter >= 97 && letter <= 122 && (path.byte(2) == 92 || path.byte(2) == 47)
+}
+
+/// The drive and the names below it, in lower case, with `.` and `..` worked out.
+priv fn parts_of(path: str) -> Vec<str> {
+    let all = std.text.split(std.text.ascii_lower_str(slashed(path)), "/")
+    let out: Vec<str> = [all[0].clone()]
+    for i in 1..all.len() {
+        if all[i] == ".." {
+            if out.len() > 1 { out.truncate(out.len() - 1) }
+        } else if all[i] != "" && all[i] != "." {
+            out.push(all[i].clone())
+        }
+    }
+    out
+}
+
+/// On Windows both slashes mean the same.
+priv fn slashed(path: str) -> str { if is_windows(path) { path.replace("\\", "/") } else { path.clone() } }
+
+@derive(Copy, Eq)
+priv enum Where { Same, Inside, Around, Apart }
+
+/// Where `path` is, seen from `other`.
+priv fn is_within(path: str, other: str) -> Where {
+    let (a, b) = (parts_of(path), parts_of(other))
+    for i in 0..std.num.min<u64>(a.len(), b.len()) { if a[i] != b[i] { return .Apart } }
+    if a.len() == b.len() { .Same } else if a.len() > b.len() { .Inside } else { .Around }
+}
+
+/// Whether two paths are the same but for a slash at the end and, on Windows, capitals.
+priv fn is_same_place(a: str, b: str) -> bool {
+    if is_windows(a) { return is_within(a, b) == .Same }
+    let end = if a.len() > 1 && a.ends_with("/") { a.len() - 1 } else { a.len() }
+    a[0..end] == b
+}
+
+/// Names Windows would read as something else: it drops dots and spaces at the end, so `Files.`
+/// would become `Files`, and `*` stands for every name.
+priv fn has_odd_name(path: str) -> bool {
+    let all = std.text.split(slashed(path), "/")
+    for i in 1..all.len() {
+        let name = all[i]
+        if name == "." || name == ".." { return true }
+        if !is_windows(path) || name == "" { continue }
+        if name.ends_with(".") || name.ends_with(" ") { return true }
+        for b in std.bytes.of_str(name) { if b < 32 || b is 34 | 42 | 58 | 60 | 62 | 63 | 124 { return true } }
+    }
+    false
+}
