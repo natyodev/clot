@@ -1,21 +1,28 @@
 namespace clot
 
 test "sizes read the way File Explorer shows them" {
-    assert show_size(0) == "0 B"
-    assert show_size(1023) == "1023 B"
-    assert show_size(1024) == "1.0 KB"
-    assert show_size(1536) == "1.5 KB"
-    assert show_size(262_144) == "256.0 KB"
-    assert show_size(5_368_709_120) == "5.0 GB"
+    assert show_size_by(1024, 0) == "0 B"
+    assert show_size_by(1024, 1023) == "1023 B"
+    assert show_size_by(1024, 1024) == "1.0 KB"
+    assert show_size_by(1024, 1536) == "1.5 KB"
+    assert show_size_by(1024, 262_144) == "256.0 KB"
+    assert show_size_by(1024, 5_368_709_120) == "5.0 GB"
+}
+
+test "sizes read the way Finder shows them" {
+    assert show_size_by(1000, 999) == "999 B"
+    assert show_size_by(1000, 1000) == "1.0 KB"
+    assert show_size_by(1000, 5_000_000_000) == "5.0 GB"
+    assert show_size_by(1000, 999_950) == "1.0 MB"
 }
 
 test "rounding never shows 1024 of a unit" {
-    assert show_size(1_048_575) == "1.0 MB"
-    assert show_size(1_073_741_823) == "1.0 GB"
+    assert show_size_by(1024, 1_048_575) == "1.0 MB"
+    assert show_size_by(1024, 1_073_741_823) == "1.0 GB"
 }
 
 test "the largest possible size does not overflow" {
-    assert show_size(std.u64.MAX) == "16384.0 PB"
+    assert show_size_by(1024, std.u64.MAX) == "16384.0 PB"
 }
 
 test "counts get a comma every three digits" {

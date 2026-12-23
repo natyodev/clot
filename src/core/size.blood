@@ -1,16 +1,19 @@
-/// Sizes as people read them, in the 1024-based units File Explorer uses.
+/// Sizes as people read them, in the units the system's own file manager uses.
 namespace clot
 
 priv const UNITS: [str; 5] = ["KB", "MB", "GB", "TB", "PB"]
 
-pub fn show_size(bytes: u64) -> str {
-    if bytes < 1024 { return "$bytes B" }
+/// Finder counts 1000 bytes in a KB, and File Explorer 1024.
+pub fn show_size(bytes: u64) -> str { show_size_by(if on_mac() { 1000 } else { 1024 }, bytes) }
+
+pub fn show_size_by(step: u64, bytes: u64) -> str {
+    if bytes < step { return "$bytes B" }
     let unit: u64 = 0
-    let scale: u64 = 1024
-    // Move up a unit early enough that rounding never prints "1024.0 MB".
-    while unit + 1 < UNITS.len() && tenths(bytes, scale) >= 10_240 {
+    let scale = step
+    // Move up a unit early enough that rounding never prints "1000.0 MB" or "1024.0 MB".
+    while unit + 1 < UNITS.len() && tenths(bytes, scale) >= step * 10 {
         unit += 1
-        scale *= 1024
+        scale *= step
     }
     let t = tenths(bytes, scale)
     "${t / 10}.${t % 10} ${UNITS[unit]}"

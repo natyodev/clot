@@ -1,0 +1,8 @@
+/// What things are called on the computer Clot runs on.
+namespace clot
+
+pub fn on_mac() -> bool { std.os.target() is .MacOs }
+
+pub fn bin_name() -> str { if on_mac() { "Trash" } else { "Recycle Bin" } }
+
+pub fn finder_name() -> str { if on_mac() { "Finder" } else { "File Explorer" } }
