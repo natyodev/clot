@@ -18,6 +18,7 @@ priv const ROOM_FOR_GAUGE: f32 = 960.0
 priv const NAME_W: f32 = 40.0
 priv const NAME_RUNS: [Drip; 2] = [Drip { x: 7.0, half: 1.5, long: 12.0 }, Drip { x: 14.0, half: 1.25, long: 5.0 }]
 priv const WELCOME_W: f32 = 340.0
+priv const LEGEND_W: f32 = 96.0
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     let page = v.style(ui.Style { bg: .Some(rgb(NIGHT)), color: .Some(rgb(INK)) })
@@ -151,47 +152,47 @@ pub fn show_progress(progress: Option<f32>) -> str {
 /// Kept small enough that the waves stay smooth however long the computer has been on.
 priv fn seconds(now_ns: u64) -> f32 { ((now_ns % 3_600_000_000_000).to_f64() / 1e9).to_f32() }
 
-/// One line of numbers, set apart by hairlines.
+/// How full the drive is on the left, and what the scan covered on the right.
 priv fn draw_readout(s: State, w: f32, mut v: ui.View<Msg>) {
     let root = s.scan.tree.nodes[0]
     let Summary { drive_total: total, drive_free: free, .. } = s.summary
-    v.row("summary", ui.Box { w: .Fixed(w), h: .Fill, align: .Center, pad: ui.Insets { left: FIELD_X, right: EDGE } }) { mut v =>
+    v.row("summary", ui.Box { w: .Fixed(w), h: .Fill, align: .Center, gap: summary_gap(v.width()), pad: ui.Insets { left: FIELD_X + 8.0, right: EDGE } }) { mut v =>
         if total > 0 { draw_drive(total - std.num.min<u64>(free, total), free, total, mut v) }
-        draw_fact(mut v, "found", "Found", show_size(root.size))
-        draw_fact(mut v, "files", "Files", show_count(root.files))
-        draw_fact(mut v, "time", "Time", show_time(s.summary.millis))
-        draw_fact(mut v, "unreadable", "Unreadable", show_count(s.scan.unreadable))
+        v.space()
+        // For a whole drive this is what is used, give or take what only Windows can see.
+        if total == 0 || !is_drive_root(root.name) { draw_fact(mut v, "found", show_size(root.size), "in this folder") }
+        draw_fact(mut v, "files", show_count(root.files), "files")
+        if s.scan.unreadable > 0 { draw_fact(mut v, "unreadable", show_count(s.scan.unreadable), "unreadable") }
+        draw_fact(mut v, "time", show_time(s.summary.millis), "to scan")
     }
 }
 
-priv fn draw_fact(mut v: ui.View<Msg>, key: str, what: str, value: str) {
+priv fn summary_gap(w: f32) -> f32 { if w < NARROW { 14.0 } else { 22.0 } }
+
+/// A number and the words that say what it is.
+priv fn draw_fact(mut v: ui.View<Msg>, key: str, value: str, what: str) {
     let tight = v.width() < NARROW
-    v.row(key, ui.Box { w: .Hug, h: .Fill, align: .Center, gap: if tight { 5.0 } else { 7.0 } }) { mut v =>
-        v.text_box("what", what, .Hug, .Hug, words(mut v, 11.5, ui.FACE_REGULAR, INK_MUTED))
+    v.row(key, ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 5.0 }) { mut v =>
         v.text_box("value", value, .Hug, .Hug, words(mut v, if tight { 11.0 } else { 12.5 }, ui.FACE_MONO, INK))
-        let side = if tight { 4.0 } else { 9.0 }
-        v.spacer("before", .Fixed(side), .Fixed(1.0))
-        if key != "unreadable" { v.rect("line", ui.Box { w: .Fixed(1.0), h: .Fixed(14.0), style: v.style(ui.Style { bg: .Some(rgb(0x43383a)) }) }) }
-        v.spacer("after", .Fixed(side), .Fixed(1.0))
+        v.text_box("what", what, .Hug, .Hug, words(mut v, if tight { 11.0 } else { 12.0 }, ui.FACE_REGULAR, INK_MUTED))
     }
 }
 
+/// Used on the left of the bar and free on its right, like the bar itself.
 priv fn draw_drive(used: u64, free: u64, total: u64, mut v: ui.View<Msg>) {
-    let share = (used.to_f64() / total.to_f64()).to_f32()
-    v.row("drive", ui.Box { w: .Hug, h: .Fill, align: .Center }) { mut v =>
-        draw_fact(mut v, "used", "Used", show_size(used))
-        draw_fact(mut v, "free", "Free", show_size(free))
-        if v.width() >= ROOM_FOR_GAUGE { draw_gauge(share, if v.width() < NARROW { 60.0 } else { 150.0 }, mut v) }
-        draw_fact(mut v, "full", "", "${(share * 100.0 + 0.5).to_u64()}% of ${show_size(total)}")
+    let roomy = v.width() >= ROOM_FOR_GAUGE
+    v.row("drive", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: summary_gap(v.width()) }) { mut v =>
+        draw_fact(mut v, "used", show_size(used), if roomy { "used of ${show_size(total)}" } else { "used" })
+        if roomy { draw_gauge((used.to_f64() / total.to_f64()).to_f32(), if v.width() < NARROW { 80.0 } else { 180.0 }, mut v) }
+        draw_fact(mut v, "free", show_size(free), "free")
     }
 }
 
-/// A thin bar with a tick at every quarter.
+/// A thin bar: red is used, dark is free.
 priv fn draw_gauge(share: f32, w: f32, mut v: ui.View<Msg>) {
-    v.col("gauge", ui.Box { w: .Fixed(w), h: .Fixed(10.0) }) { mut v =>
-        fill(mut v, ui.Rect.new(0.0, 3.0, w, 4.0), rgb(RULE))
-        fill(mut v, ui.Rect.new(0.0, 3.0, w * share, 4.0), rgb(BLOOD))
-        for i in 0..=4u64 { fill(mut v, ui.Rect.new((w - 1.0) * i.to_f32() / 4.0, 0.0, 1.0, 10.0), rgb(0x5e5254)) }
+    v.col("gauge", ui.Box { w: .Fixed(w), h: .Fixed(6.0) }) { mut v =>
+        fill(mut v, ui.Rect.new(0.0, 0.0, w, 6.0), rgb(RULE))
+        fill(mut v, ui.Rect.new(0.0, 0.0, w * share, 6.0), rgb(BLOOD))
     }
 }
 
@@ -223,16 +224,19 @@ priv fn draw_tabs(s: State, mut v: ui.View<Msg>) {
     }
 }
 
-/// What the colors mean.
+/// What the colors mean: the darker, the bigger.
 priv fn draw_legend(mut v: ui.View<Msg>) {
     let small = words(mut v, 11.0, ui.FACE_REGULAR, INK_MUTED)
-    v.row("legend", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 5.0 }) { mut v =>
-        for i in 0..=FILE_TYPES.len() {
-            let (color, name) = if i < FILE_TYPES.len() { (type_color(FILE_TYPES[i]), FILE_TYPES[i].label()) } else { (small_color(), "Small files") }
-            if i > 0 { v.spacer("gap$i", .Fixed(4.0), .Fixed(1.0)) }
-            v.rect("dot$i", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(ui.Style { bg: .Some(color) }) })
-            v.text_box("type$i", name, .Hug, .Hug, small)
+    v.row("legend", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 7.0 }) { mut v =>
+        v.text_box("fresh", "Small", .Hug, .Hug, small)
+        v.col("ramp", ui.Box { w: .Fixed(LEGEND_W), h: .Fixed(8.0) }) { mut v =>
+            let step = LEGEND_W / 24.0
+            for i in 0..24u64 { fill(mut v, ui.Rect.new(step * i.to_f32(), 0.0, step, 8.0), clot_color(i.to_f32() / 23.0)) }
         }
+        v.text_box("clot", "Clot", .Hug, .Hug, small)
+        v.spacer("gap", .Fixed(6.0), .Fixed(1.0))
+        v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(ui.Style { bg: .Some(small_color()) }) })
+        v.text_box("many", "Many small files", .Hug, .Hug, small)
     }
 }
 

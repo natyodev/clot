@@ -5,15 +5,23 @@ namespace clot
 /// around the map.
 priv const MOST_TILES: u64 = 3400
 priv const MOST_NAMES: f32 = 1500.0
+/// Two triangles each, which leaves enough for the blood that moves while a scan runs.
+priv const MOST_SHADED: u64 = 1200
+priv const LEAST_SHADED: f32 = 8.0
 
 pub fn draw_map(s: State, area: ui.Rect, mut v: ui.View<Msg>) {
     let size = ui.Box { w: .Fixed(area.w), h: .Fixed(area.h) }
     v.stack("map", size) { mut v =>
         // Laid out again only when the folder, the scan or the window changes.
-        v.col_rev("tiles", (s.rev << 28) | (area.w.to_u64() << 14) | area.h.to_u64(), size) { mut v =>
+        let rev = (s.rev << 28) | (area.w.to_u64() << 14) | area.h.to_u64()
+        v.col_rev("tiles", rev, size) { mut v =>
             let all = fewest_tiles(tiles(s.scan.tree, s.folder, area), MOST_TILES)
-            for tile in all { fill(mut v, drawn_at(tile), fill_of(s.scan.tree, tile)) }
-            for tile in all { name_tile(s.scan.tree, tile, area.w * area.h / MOST_NAMES, mut v) }
+            for tile in all { fill(mut v, drawn_at(tile), fill_of(s.scan.tree, s.folder, tile)) }
+            shade(s.scan.tree, s.folder, all, mut v)
+        }
+        // On their own, because the blended colors cover any text beside them.
+        v.col_rev("names", rev, size) { mut v =>
+            for tile in fewest_tiles(tiles(s.scan.tree, s.folder, area), MOST_TILES) { name_tile(s.scan.tree, tile, area.w * area.h / MOST_NAMES, mut v) }
         }
         v.col("marks", size) { mut v =>
             if s.selected is .Some(id) { outline(s, area, id, 2.0, mut v) }
@@ -42,20 +50,26 @@ priv fn map_input(s: State, area: ui.Rect, e: ui.InputEvent) -> ui.Reply<Msg> {
 /// Half a point off each side leaves a thin gap between neighbors.
 priv fn drawn_at(tile: Tile) -> ui.Rect { tile.at.inset(0.5) }
 
-/// A folder's color hints at what fills it, so folders too small to open still say something.
-priv fn fill_of(t: Tree, tile: Tile) -> ui.Color {
+/// Red by how much of the folder on screen it takes, so the biggest things look like clots.
+priv fn fill_of(t: Tree, folder: u32, tile: Tile) -> ui.Color {
     let n = t.nodes[tile.id.to_u64()]
-    match n.kind {
-        .File => type_color(file_type(n.name))
-        .SmallFiles => small_color()
-        .Dir => if tile.open {
-            folder_color(tile.depth)
-        } else if t.main_type(tile.id) is .Some(kind) {
-            ui.Color.mix_srgb(type_color(kind), rgb(NIGHT), 0.35)
-        } else {
-            small_color()
-        }
+    if n.kind == .SmallFiles { return small_color() }
+    if tile.open { return folder_color(tile.depth) }
+    clot_color(clotted(n.size, t.nodes[folder.to_u64()].size))
+}
+
+/// Blends each tile from a little lighter at the top left to a little darker at the bottom right.
+/// Biggest tiles first, because a window can show only 4096 triangles.
+priv fn shade(t: Tree, folder: u32, all: Vec<Tile>, mut v: ui.View<Msg>) {
+    let wide: Vec<Tile> = [tile for tile in all if !tile.open && tile.at.w >= LEAST_SHADED && tile.at.h >= LEAST_SHADED]
+    wide.sort_by { a, b => t.nodes[b.id.to_u64()].size.cmp(t.nodes[a.id.to_u64()].size) }
+    wide.truncate(MOST_SHADED)
+    let out: Vec<ui.engine.TriInst> = []
+    for tile in wide {
+        let color = fill_of(t, folder, tile)
+        push_blend(mut out, drawn_at(tile), ui.Color.mix_srgb(color, rgb(0xff5a5a), 0.16), color, ui.Color.mix_srgb(color, rgb(0x000000), 0.30))
     }
+    v.tris(out)
 }
 
 priv fn name_tile(t: Tree, tile: Tile, least: f32, mut v: ui.View<Msg>) {
@@ -63,11 +77,7 @@ priv fn name_tile(t: Tree, tile: Tile, least: f32, mut v: ui.View<Msg>) {
     if at.w < 44.0 || at.h < 16.0 || (tile.open && header(tile.at) < 12.0) { return }
     if !tile.open && at.w * at.h < least { return }
     let n = t.nodes[tile.id.to_u64()]
-    let ink = match n.kind {
-        .File => type_ink(file_type(n.name))
-        .SmallFiles => rgb(INK)
-        .Dir => if !tile.open && t.main_type(tile.id) is .Some(kind) { type_ink(kind) } else { rgb(0xbdb2b0) }
-    }
+    let ink = rgb(if tile.open { 0xbdb2b0 } else if n.kind == .SmallFiles { INK } else { 0xffffff })
     let font = ui.Font.sized(11.0, ui.FACE_REGULAR)
     let cells = ((at.w - 8.0) / (11.0 * LETTER)).to_u64()
     let size = show_size(n.size)
