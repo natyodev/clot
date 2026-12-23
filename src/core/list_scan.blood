@@ -3,10 +3,15 @@
 /// at the end from who is inside whom.
 namespace clot
 
-/// A place in the system's list of one drive, and the part of it that was read last.
+/// A stretch of the system's list of one drive, by the numbers of the items in it.
 pub struct DriveList {
     /// The top folder of the drive.
     pub drive: str
+    /// Where to begin. 0 is the start of the list, wherever that is.
+    pub from: u64 = 0
+    /// The first number that is not part of it.
+    pub to: u64 = 18_446_744_073_709_551_615
+    /// What was read last.
     pub buf: Vec<u8> = []
     /// Whatever the system wants back to go on.
     pub state: Vec<u8> = []
@@ -26,13 +31,12 @@ pub struct Listed {
 }
 
 /// A folder, known by its number until its name turns up. `up` is the slot of the one it is in.
-priv struct Slot { name: str = "", up: u32 = 4_294_967_295, size: u64 = 0, files: u64 = 0 }
+priv struct Slot { id: u64, name: str = "", up: u32 = 4_294_967_295, size: u64 = 0, files: u64 = 0 }
 
 priv struct Large { up: u32, name: str, size: u64 }
 
-/// What was found on one drive, or on one half of a Mac's main one.
+/// What one thread found on one drive, or on one half of a Mac's main one.
 priv struct Half {
-    list: DriveList
     slot_of: Map<u64, u32> = Map.new<u64, u32>()
     slots: Vec<Slot> = []
     large: Vec<Large> = []
@@ -44,92 +48,134 @@ priv struct Half {
     /// Files with several names that were counted already, and how many more names they had.
     seen: Set<u64> = Set.new<u64>()
     repeats: u64 = 0
-    failed: bool = false
     /// Files come folder by folder, so the folder of the last one is mostly the next one's too.
     last_id: u64 = 0
     last_slot: u32 = 0
+}
+
+/// One thread's work: what it found on each half, and the stretch it is reading.
+priv struct Reading {
+    halves: Vec<Half>
+    half: u64 = 0
+    list: DriveList
+    failed: bool = false
 }
 
 /// The number of the top folder of every drive.
 pub const TOP_ID: u64 = 2
 /// The slot of the top folder.
 priv const TOP_SLOT: u32 = 0
+/// Enough that no thread is still busy with one long after the others are done.
+priv const STRETCHES: u64 = 512
+
+@derive(Copy)
+priv struct ListStretch { half: u64, from: u64, to: u64 }
 
 /// A scan of a whole drive that is under way.
 pub struct ListScan {
     priv root: str
-    priv used: u64
-    priv halves: Vec<Half>
+    priv drives: Vec<str>
+    priv stretches: Vec<ListStretch>
+    priv next: u64 = 0
+    priv readings: Vec<Reading>
 }
 
-priv fn Half.new(drive: str) -> Half {
-    let h = Half { list: DriveList { drive: drive.clone() } }
+priv fn Half.new() -> Half {
+    let h = Half {}
     let _ = slot(mut h, TOP_ID)
     h
 }
 
-/// Reads the first part of the list of the drive whose top folder is `root`. `.None` when the
-/// system has none, so the caller can scan folder by folder instead.
-pub fn ListScan.start(root: str) -> Option<ListScan> needs { Folders } {
-    let halves: Vec<Half> = []
-    for drive in Folders.halves(root) {
-        let h = Half.new(drive)
-        read_part(mut h)
-        if h.failed { return .None }
-        halves.push(move h)
-    }
-    if halves.len() == 0 { return .None }
-    let d = Folders.drive(root)
-    .Some(ListScan { root: root.clone(), used: d.total - std.num.min<u64>(d.free, d.total), halves: move halves })
-}
-
-/// Reads on for about `ns`, both halves at once.
-pub fn ListScan.step(mut f: ListScan, ns: u64) -> FastStep needs { Folders, std.sys.Clock, std.tasks.Tasks } {
-    let until = std.sys.Clock.now() + ns
-    let count = f.halves.len()
-    std.tasks.par_for_chunks_mut(mut f.halves.slice_mut(0, count), 1) { _i, mut one =>
-        while !one[0].list.done && !one[0].failed {
-            read_part(mut one[0])
-            if std.sys.Clock.now() >= until { break }
+/// `.None` when the system has no list of the drive whose top folder is `root`, so the caller can
+/// scan folder by folder instead.
+pub fn ListScan.start(root: str) -> Option<ListScan> needs { Folders, std.tasks.Tasks } {
+    let drives = Folders.halves(root)
+    if drives.len() == 0 { return .None }
+    let stretches: Vec<ListStretch> = []
+    for half in 0..drives.len() {
+        let (first, end) = Folders.list_ends(drives[half]) ?? { return .None }
+        let count = if end > first { std.num.min<u64>(STRETCHES, end - first) } else { 1 }
+        let step = (end - first) / count
+        for i in 0..count {
+            // Whatever comes after the end, in case the drive got new items meanwhile, is in the last.
+            stretches.push(ListStretch { half, from: first + step * i, to: if i + 1 == count { std.u64.MAX } else { first + step * (i + 1) } })
         }
     }
-    let done = true
-    for h in f.halves {
-        if h.failed { return .Failed }
-        if !h.list.done { done = false }
+    let threads = std.num.min<u64>(std.tasks.Tasks.width(), stretches.len())
+    let readings: Vec<Reading> = []
+    for _ in 0..threads { readings.push(Reading { halves: [Half.new() for _ in 0..drives.len()], list: DriveList { drive: "", done: true } }) }
+    .Some(ListScan { root: root.clone(), drives: move drives, stretches: move stretches, readings: move readings })
+}
+
+/// Reads on for about `ns`, on every thread.
+pub fn ListScan.step(mut f: ListScan, ns: u64) -> FastStep needs { Folders, std.sys.Clock, std.tasks.Tasks } {
+    let until = std.sys.Clock.now() + ns
+    let next = std.sync.Atomic.new<u64>(f.next)
+    let threads = f.readings.len()
+    let (all, drives) = (f.stretches.view_of(), f.drives.view_of())
+    std.tasks.par_for_chunks_mut(mut f.readings.slice_mut(0, threads), 1) { _i, mut one => read_stretches_of(mut one[0], all, drives, next, until) }
+    f.next = std.num.min<u64>(next.load(.Acquire), f.stretches.len())
+    let done = f.next == f.stretches.len()
+    for r in f.readings {
+        if r.failed { return .Failed }
+        if !r.list.done { done = false }
     }
     if done { .Done } else { .More }
 }
 
+/// Goes on where this thread was, then takes the next stretch until none is left or time is up.
+priv fn read_stretches_of(mut r: Reading, all: [ListStretch], drives: [str], next: std.sync.Atomic<u64>, until: u64) needs { Folders, std.sys.Clock } {
+    while !r.failed {
+        if r.list.done {
+            let i = next.fetch_add(1, .Relaxed)
+            if i >= all.len { return }
+            r.half = all[i].half
+            r.list.drive = drives[r.half].clone()
+            r.list.from = all[i].from
+            r.list.to = all[i].to
+            r.list.started = false
+            r.list.done = false
+        }
+        read_part(mut r)
+        if std.sys.Clock.now() >= until { return }
+    }
+}
+
 pub fn ListScan.size(f: ListScan) -> u64 {
     let size: u64 = 0
-    for h in f.halves { size += h.size }
+    for r in f.readings { for h in r.halves { size += h.size } }
     size
 }
 
 pub fn ListScan.files(f: ListScan) -> u64 {
     let files: u64 = 0
-    for h in f.halves { files += h.files }
+    for r in f.readings { for h in r.halves { files += h.files } }
     files
 }
 
-/// How much of what the drive holds has been found, from 0 to 1.
-pub fn ListScan.progress(f: ListScan) -> f32 {
-    if f.used == 0 { 0.0 } else { ui.clamp01((f.size().to_f64() / f.used.to_f64()).to_f32()) }
-}
+/// How much of the list has been read, from 0 to 1.
+pub fn ListScan.progress(f: ListScan) -> f32 { f.next.to_f32() / f.stretches.len().to_f32() }
 
-priv fn read_part(mut h: Half) needs { Folders } {
-    let count = Folders.read_list(mut h.list) ?? {
-        h.failed = true
+priv fn read_part(mut r: Reading) needs { Folders } {
+    let count = Folders.read_list(mut r.list) ?? {
+        r.failed = true
         return
     }
     let at: u64 = 0
     for _ in 0..count {
-        if at + 4 > h.list.buf.len() { break }
-        let len = std.bytes.load_u32_le(h.list.buf.view_of(), at).to_u64()
-        if len < 4 || at + len > h.list.buf.len() { break }
-        let read = Folders.read_listed(h.list.buf.view_of()[at..at + len])
-        if read is .Some((item, name)) { add_listed(mut h, item, name) } else { h.unreadable += 1 }
+        if at + 4 > r.list.buf.len() { break }
+        let len = std.bytes.load_u32_le(r.list.buf.view_of(), at).to_u64()
+        if len < 4 || at + len > r.list.buf.len() { break }
+        if Folders.read_listed(r.list.buf.view_of()[at..at + len]) is .Some((item, name)) {
+            // The numbers only go up, so the rest is another thread's.
+            if item.id >= r.list.to {
+                r.list.done = true
+                return
+            }
+            add_listed(mut r.halves[r.half], item, name)
+        } else {
+            r.halves[r.half].unreadable += 1
+        }
         at += len
     }
 }
@@ -140,7 +186,7 @@ priv fn slot(mut h: Half, id: u64) -> u32 {
     let at = h.slot_of.lookup(id) ?? {
         let new = h.slots.len().to_u32()
         let _ = h.slot_of.insert(id, new)
-        h.slots.push(Slot {})
+        h.slots.push(Slot { id })
         new
     }
     h.last_id = id
@@ -177,9 +223,29 @@ priv fn add_listed(mut h: Half, item: Listed, name: str) {
     }
 }
 
+/// Adds what another thread found on the same half.
+priv fn Half.take(mut h: Half, other: Half) {
+    let here: Vec<u32> = [slot(mut h, s.id) for s in other.slots]
+    for i in 0..other.slots.len() {
+        let at = here[i].to_u64()
+        h.slots[at].size += other.slots[i].size
+        h.slots[at].files += other.slots[i].files
+        if other.slots[i].up == NONE { continue }
+        h.slots[at].up = here[other.slots[i].up.to_u64()]
+        h.slots[at].name = other.slots[i].name.clone()
+    }
+    for file in other.large { h.large.push(Large { up: here[file.up.to_u64()], name: file.name.clone(), size: file.size }) }
+    for i in 0..h.by_type.len() { h.by_type[i] += other.by_type[i] }
+    h.links += other.links
+    h.unreadable += other.unreadable
+    h.repeats += other.repeats
+}
+
 /// Puts the folder tree together, once every step is done.
 pub fn ListScan.finish(move f: ListScan) -> Scan needs { Folders } {
-    let ListScan { root, halves, .. } = f
+    let ListScan { root, drives, readings, .. } = f
+    let halves: Vec<Half> = [Half.new() for _ in 0..drives.len()]
+    for r in readings { for i in 0..drives.len() { halves[i].take(r.halves[i]) } }
     let s = Scan { tree: Tree.new(root), drive: Folders.drive(root), by_type: [0, 0, 0, 0, 0, 0] }
     for i in 0..halves.len() {
         // Folders of a second half that are shown inside the first, and so already are on the tree.
@@ -187,7 +253,7 @@ pub fn ListScan.finish(move f: ListScan) -> Scan needs { Folders } {
         if i == 0 {
             joined.push((TOP_SLOT, ROOT))
         } else {
-            let top = s.tree.find_folder(halves[i].list.drive) ?? { continue }
+            let top = s.tree.find_folder(drives[i]) ?? { continue }
             joined.push((TOP_SLOT, top))
             for (shown, inside) in Folders.joined() {
                 let from = halves[i].find(inside) ?? { continue }

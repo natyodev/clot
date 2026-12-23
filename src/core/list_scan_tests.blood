@@ -8,57 +8,70 @@ priv layer TwoHalves: Folders {
     fn drives() -> Vec<str> { ["/"] }
     fn halves(_root: str) -> Vec<str> { ["/", MAC_DATA] }
     fn joined() -> Vec<(str, str)> { [("/Users", "Users"), ("/Not/There", "Users/me"), ("/Users", "nothing")] }
-    /// Two parts of made-up records: the length, then the number of the item.
+    /// Only the second half can be read from anywhere.
+    fn list_ends(drive: str) -> Option<(u64, u64)> { if drive == "/" { .Some((0, 0)) } else { .Some((11, 99)) } }
+    /// Up to three made-up records at a time: the length, the half, and which item it is.
     fn read_list(mut list: DriveList) -> Option<u64> {
-        let from: u64 = if list.started { 5 } else { 0 }
-        list.done = list.started
-        list.started = true
+        let half: u8 = if list.drive == "/" { 0 } else { 1 }
+        let at: u64 = if list.started { list.state[0].to_u64() } else { 0 }
+        let count: u64 = 0
         list.buf = []
-        for i in from..from + 5 {
-            let half: u8 = if list.drive == "/" { 0 } else { 10 }
-            for b in [6u8, 0, 0, 0, half, i.to_u8()] { list.buf.push(b) }
+        while at < MADE_UP.len && count < 3 {
+            if MADE_UP[at].half == half && MADE_UP[at].item.id >= list.from {
+                for b in [6u8, 0, 0, 0, half, at.to_u8()] { list.buf.push(b) }
+                count += 1
+            }
+            at += 1
         }
-        .Some(5)
+        list.state = [at.to_u8()]
+        list.started = true
+        list.done = at == MADE_UP.len
+        .Some(count)
     }
     fn read_listed(record: [u8]) -> Option<(Listed, str)> {
-        let (kind, id, parent, size, name): (std.sys.FileKind, u64, u64, u64, str) = match record[4] + record[5] {
-            // Inside things come before what they are in.
-            0 => (.Dir, 23, 22, 0, "Data")
-            1 => (.File, 30, 21, 100, "kernel")
-            2 => (.Dir, 22, 21, 0, "Volumes")
-            3 => (.Dir, 21, 2, 0, "System")
-            4 => (.Dir, 20, 2, 0, "Users")
-            5 => (.Symlink, 31, 2, 0, "etc")
-            10 => (.File, 40, 12, 1_000_000, "film.mov")
-            11 => (.File, 41, 12, 7, "a.txt")
-            12 => (.File, 42, 12, 8, "b.txt")
-            13 => (.Dir, 12, 11, 0, "me")
-            14 => (.Dir, 11, 2, 0, "Users")
-            15 => (.Dir, 13, 2, 0, "only here")
-            16 => (.File, 43, 13, 9, "index")
-            18 => (.File, 45, 13, 3000, "one name")
-            19 => (.File, 45, 12, 3000, "another name")
-            // Its folder is never listed, as when someone may not see it.
-            17 => (.File, 44, 99, 5, "lost")
-            _ => return .None
-        }
-        .Some((Listed { kind, id, parent, size, several: id == 45 }, name))
+        let m = MADE_UP[record[5].to_u64()]
+        .Some((m.item, m.name.clone()))
     }
 }
+
+priv struct MadeUp { half: u8, item: Listed, name: str }
+
+/// In the order of their numbers, so some come before the folder they are in.
+priv const MADE_UP: [MadeUp; 17] = [
+    MadeUp { half: 0, item: Listed { kind: .Dir, id: 20, parent: 2, size: 0 }, name: "Users" }
+    MadeUp { half: 0, item: Listed { kind: .Dir, id: 21, parent: 2, size: 0 }, name: "System" }
+    MadeUp { half: 0, item: Listed { kind: .Dir, id: 22, parent: 23, size: 0 }, name: "Data" }
+    MadeUp { half: 0, item: Listed { kind: .Dir, id: 23, parent: 21, size: 0 }, name: "Volumes" }
+    MadeUp { half: 0, item: Listed { kind: .File, id: 30, parent: 21, size: 100 }, name: "kernel" }
+    MadeUp { half: 0, item: Listed { kind: .Symlink, id: 31, parent: 2, size: 0 }, name: "etc" }
+    MadeUp { half: 1, item: Listed { kind: .Dir, id: 11, parent: 2, size: 0 }, name: "Users" }
+    MadeUp { half: 1, item: Listed { kind: .File, id: 12, parent: 60, size: 8 }, name: "a.txt" }
+    MadeUp { half: 1, item: Listed { kind: .Dir, id: 13, parent: 2, size: 0 }, name: "only here" }
+    MadeUp { half: 1, item: Listed { kind: .File, id: 40, parent: 60, size: 1_000_000 }, name: "film.mov" }
+    MadeUp { half: 1, item: Listed { kind: .File, id: 42, parent: 60, size: 7 }, name: "b.txt" }
+    MadeUp { half: 1, item: Listed { kind: .File, id: 43, parent: 13, size: 9 }, name: "index" }
+    // Its folder is never listed, as when someone may not see it.
+    MadeUp { half: 1, item: Listed { kind: .File, id: 44, parent: 98, size: 5 }, name: "lost" }
+    MadeUp { half: 1, item: Listed { kind: .File, id: 45, parent: 13, size: 3000, several: true }, name: "one name" }
+    MadeUp { half: 1, item: Listed { kind: .File, id: 45, parent: 60, size: 3000, several: true }, name: "another name" }
+    MadeUp { half: 1, item: Listed { kind: .Dir, id: 60, parent: 11, size: 0 }, name: "me" }
+    // Made after the ends of the list were looked up.
+    MadeUp { half: 1, item: Listed { kind: .File, id: 120, parent: 60, size: 1 }, name: "new.txt" }
+]
 
 test "the system's own list becomes one tree, whatever its order" {
     provide { TwoHalves, NoVolume, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic } {
         let s = Scan.of_drive("/") ?? { return assert false }
         let t = s.tree
         let me = t.find_folder("/Users/me") ?? { return assert false }
-        assert t.nodes[me.to_u64()].size == 1_000_015
-        assert t.nodes[me.to_u64()].files == 3
+        assert t.nodes[me.to_u64()].size == 1_000_016
+        assert t.nodes[me.to_u64()].files == 4
         assert t.children(me).len() == 2
         assert t.find_folder("/System/Volumes/Data/Users") is .None
         let only = t.find_folder("/System/Volumes/Data/only here") ?? { return assert false }
         assert t.nodes[only.to_u64()].size == 3009
-        assert t.nodes[0].size == 1_003_124
-        assert t.nodes[0].files == 6
+        assert t.nodes[0].size == 1_003_125
+        assert t.nodes[0].files == 7
         assert s.links == 1
         assert s.repeats == 1
     }
@@ -67,14 +80,15 @@ test "the system's own list becomes one tree, whatever its order" {
 test "a scan of the list says how far it is" {
     provide { TwoHalves, NoVolume, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic } {
         let f = QuickScan.start("/") ?? { return assert false }
-        assert f.summary().files == 4
+        assert f.summary().progress == .Some(0.0)
         while f.step(0) == .More {}
-        assert f.summary().files == 7
-        assert f.summary().size == 1_003_129
+        assert f.summary().files == 8
+        assert f.summary().size == 1_003_130
+        assert f.summary().progress == .Some(1.0)
         f.close()
     }
 }
 
 test "without a list the scan goes folder by folder" {
-    provide { std.sys.MemFs, PlainFolders, NoVolume } { assert QuickScan.start("/") is .None }
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic } { assert QuickScan.start("/") is .None }
 }

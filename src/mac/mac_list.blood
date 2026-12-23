@@ -3,10 +3,15 @@
 namespace clot
 
 /// How much of the list to ask for at once: a few thousandths of a second's worth.
-priv const LIST_PART: u64 = 65_536
+priv const LIST_PART: u64 = 32_768
 /// Sizes of a `struct searchstate`, and of a `struct fssearchblock` in words.
 priv const LIST_STATE: u64 = 556
 priv const BLOCK_WORDS: u64 = 13
+/// Where in its state the search keeps the number it goes on from. Nothing promises this, so
+/// `find_list_ends` tries it out first.
+priv const STATE_NUMBER: u64 = 16
+/// Numbers have 60 bits. Above that, the search starts all over.
+priv const NO_SUCH_NUMBER: u64 = (1 << 60) - 1
 priv const FROM_THE_START: u32 = 0x1
 priv const FILES_AND_FOLDERS: u32 = 0x4 | 0x8
 /// When an item last changed in any way. Only the system sets this, unlike the date people see,
@@ -44,9 +49,10 @@ priv shareable extern service MacSearch {
 priv fn read_mac_list(mut l: DriveList) -> Option<u64> needs { MacSearch } {
     if std.os.target() is .MacOs {
         if l.done { return .Some(0) }
+        if l.buf.len() == 0 { l.buf = Vec.filled(LIST_PART, 0u8) }
         if !l.started {
-            l.buf = Vec.filled(LIST_PART, 0u8)
             l.state = Vec.filled(LIST_STATE, 0u8)
+            for i in 0..8u64 { l.state[STATE_NUMBER + i] = ((l.from >> (i * 8)) & 255).to_u8() }
         }
         // Everything the system looks at is in this one list, so that it stays put during the call.
         let block: Vec<u64> = Vec.filled(BLOCK_WORDS + 9, 0u64)
@@ -66,7 +72,7 @@ priv fn read_mac_list(mut l: DriveList) -> Option<u64> needs { MacSearch } {
             (10, 5 | CHANGED << 32)
         ] { block[at] = value }
         let count: Vec<u64> = [0]
-        let how = FILES_AND_FOLDERS | if l.started { 0 } else { FROM_THE_START }
+        let how = FILES_AND_FOLDERS | if l.started || l.from > 0 { 0 } else { FROM_THE_START }
         try {
             let _ = MacSearch.search(zero_ended(l.drive).view_of(), mut block.slice_mut(0, BLOCK_WORDS + 9), mut count.slice_mut(0, 1), 0, how, mut l.state.slice_mut(0, LIST_STATE))?
             l.done = true
@@ -78,6 +84,48 @@ priv fn read_mac_list(mut l: DriveList) -> Option<u64> needs { MacSearch } {
     } else {
         .None
     }
+}
+
+/// The numbers of the first and last items in the next part of the list, from `from` on. `.None`
+/// inside when there are none.
+priv fn numbers_from(drive: str, from: u64) -> Option<Option<(u64, u64, u64)>> needs { MacSearch } {
+    let l = DriveList { drive: drive.clone(), from }
+    while !l.done {
+        let count = read_mac_list(mut l) ?? { return .None }
+        if count == 0 { continue }
+        let (at, first, last): (u64, u64, u64) = (0, 0, 0)
+        for i in 0..count {
+            let len = std.bytes.load_u32_le(l.buf.view_of(), at).to_u64()
+            if len < LISTED_NAMES || at + len > l.buf.len() { return .None }
+            last = std.bytes.load_u64_le(l.buf.view_of(), at + LISTED_ID)
+            if i == 0 { first = last }
+            at += len
+        }
+        return .Some(.Some((first, last, std.bytes.load_u64_le(l.state.view_of(), STATE_NUMBER))))
+    }
+    .Some(.None)
+}
+
+/// Tries whether the list can be read from any number on, and halves its way to the last one.
+/// Twice 0 when it cannot, so that it is read from its start.
+priv fn find_list_ends(drive: str) -> Option<(u64, u64)> needs { MacSearch } {
+    let whole: Option<(u64, u64)> = .Some((0, 0))
+    let start = numbers_from(drive, 0) ?? { return .None }
+    let .Some((first, last, goes_on)) = start else { return whole }
+    if first == 0 || last < first || goes_on < last { return whole }
+    let (low, high) = (last, NO_SUCH_NUMBER)
+    while high - low > 1000 {
+        let middle = low + (high - low) / 2
+        let found = numbers_from(drive, middle) ?? { return whole }
+        if found is .Some((at, _, _)) {
+            // It has to land where it was sent.
+            if at < middle { return whole }
+            low = middle
+        } else {
+            high = middle
+        }
+    }
+    .Some((first, high))
 }
 
 priv fn read_mac_listed(r: [u8]) -> Option<(Listed, str)> {

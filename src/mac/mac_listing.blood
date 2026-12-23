@@ -103,6 +103,7 @@ pub layer MacFolders: Folders needs { MacSys, MacSearch, std.os.Libc, std.sys.Fs
         if root == "/" { return ["/", MAC_DATA] }
         if mac_drives().contains(root) { [root.clone()] } else { [] }
     }
+    fn list_ends(drive: str) -> Option<(u64, u64)> { find_list_ends(drive) }
     fn read_list(mut list: DriveList) -> Option<u64> { read_mac_list(mut list) }
     fn read_listed(record: [u8]) -> Option<(Listed, str)> { read_mac_listed(record) }
     fn joined() -> Vec<(str, str)> {

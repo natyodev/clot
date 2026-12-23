@@ -8,7 +8,7 @@ pub struct QuickScan {
 }
 
 /// `.None` when `root` cannot be read this way, so the caller can scan folder by folder instead.
-pub fn QuickScan.start(root: str) -> Option<QuickScan> needs { Volume, Folders } {
+pub fn QuickScan.start(root: str) -> Option<QuickScan> needs { Volume, Folders, std.tasks.Tasks } {
     let table = FastScan.start(root)
     if table is .Some(_) { return .Some(QuickScan { table: move table }) }
     let list = ListScan.start(root)

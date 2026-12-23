@@ -36,7 +36,11 @@ pub shareable service Folders {
     /// The drives to read together to scan all of `root` from the system's own list of everything
     /// on them. None when it keeps no such list, or `root` is not a whole drive.
     fn halves(_root: str) -> Vec<str> { [] }
-    /// Reads the next part of such a list and answers how many items are in it.
+    /// The numbers such a list starts and ends with, or twice 0 when it can only be read as a
+    /// whole. `.None` when the drive has none.
+    fn list_ends(_drive: str) -> Option<(u64, u64)> { .None }
+    /// Reads the next part of a stretch of it and answers how many items are in it. They come in
+    /// the order of their numbers, and some may be from after the end.
     fn read_list(mut _list: DriveList) -> Option<u64> { .None }
     /// One item of the list, and its name.
     fn read_listed(_record: [u8]) -> Option<(Listed, str)> { .None }
