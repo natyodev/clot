@@ -1,0 +1,127 @@
+/// Picks several items at once by pulling a band over them, and asks about all of them together.
+namespace clot
+
+/// How far the pointer has to go, in points, before a press is more than a click.
+priv const LEAST_PULL: f32 = 5.0
+/// More than anyone reads through before saying yes.
+pub const MOST_AT_ONCE: u64 = 100
+
+/// Everything picked that may go to the bin, as it was when the question came up.
+pub struct AskedAll {
+    pub items: Vec<Asked>
+    /// How many more were picked, but have to stay.
+    pub staying: u64
+    pub since: u64
+}
+
+/// What a move, or letting go, means while the button is down. `w` and `h` are the size of what
+/// the band is pulled over.
+pub fn State.pull(s: State, e: ui.InputEvent, w: f32, h: f32) -> ui.Reply<Msg> {
+    let .Some((x, y)) = s.press else { return .Pass }
+    if e.kind != .Move { return .Send(.Release) }
+    if s.band is .None && (e.x - x).abs() < LEAST_PULL && (e.y - y).abs() < LEAST_PULL { return .Take }
+    .Send(.Pull(e.x, e.y, w, h))
+}
+
+/// Pulls the band to a place, and picks what it touches now.
+pub fn pull_to(mut s: State, x: f32, y: f32, w: f32, h: f32) {
+    let .Some((from_x, from_y)) = s.press else { return }
+    let (to_x, to_y) = (std.num.max<f32>(std.num.min<f32>(x, w), 0.0), std.num.max<f32>(std.num.min<f32>(y, h), 0.0))
+    let band = ui.Rect.new(std.num.min<f32>(from_x, to_x), std.num.min<f32>(from_y, to_y), (to_x - from_x).abs(), (to_y - from_y).abs())
+    s.picked = match s.view {
+        .Map => tiles_in(s.scan.tree, s.folder, ui.Rect.new(0.0, 0.0, w, h), band)
+        .Biggest => outermost(s.scan.tree, [s.biggest[i] for i in 0..s.biggest.len() if i >= row_at(band.y) && i <= row_at(band.bottom())])
+        .Types => []
+    }
+    s.band = .Some(band)
+    s.selected = .None
+    s.hover = .None
+}
+
+/// Lets go of the band. A single item is selected like any other.
+pub fn release(mut s: State) {
+    s.press = .None
+    s.band = .None
+    if s.picked.len() == 1 { s.selected = .Some(s.picked[0]) }
+    if s.picked.len() < 2 { s.picked = [] }
+}
+
+/// Leaves out everything that is inside another one of them.
+priv fn outermost(t: Tree, ids: Vec<u32>) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for id in ids {
+        let around = false
+        for up in t.chain(id) { if up != id && ids.contains(up) { around = true } }
+        if !around { out.push(id) }
+    }
+    out
+}
+
+/// Whether an item is one of the picked ones, or in one.
+pub fn State.is_picked(s: State, id: u32) -> bool {
+    for up in s.scan.tree.chain(id) { if s.picked.contains(up) { return true } }
+    false
+}
+
+pub fn State.picked_size(s: State) -> u64 {
+    let size: u64 = 0
+    for id in s.picked { size += s.scan.tree.nodes[id.to_u64()].size }
+    size
+}
+
+/// Why none of the picked items can move, or nothing when at least one can.
+pub fn State.why_all_stay(s: State) -> str needs { Trash, std.sys.Fs } {
+    if s.picked.len() > MOST_AT_ONCE { return "Pick at most $MOST_AT_ONCE at once." }
+    let first = ""
+    for id in s.picked {
+        let .Some(why) = s.why_item_stays(id) else { return "" }
+        if first == "" { first = why }
+    }
+    first
+}
+
+pub fn do_with_all(mut s: State, action: Action) needs { Trash, std.sys.Fs, std.sys.Clock } {
+    if action == .CopyPath {
+        let text = ""
+        for id in s.picked { text.push("${s.scan.tree.path(id)}${if on_mac() { "\n" } else { "\r\n" }}") }
+        s.to_copy = .Some(text)
+    } else if action == .ToBin && s.why_all_stay() == "" {
+        let items: Vec<Asked> = []
+        let staying: u64 = 0
+        for id in s.picked { if s.why_item_stays(id) is .None { items.push(s.asked_about(id)) } else { staying += 1 } }
+        if items.len() > 0 { s.asked_all = .Some(AskedAll { items: move items, staying, since: std.sys.Clock.now() }) }
+    }
+}
+
+/// Moves the items the person said yes to, one after the other. The first one that does not move
+/// ends it, and what is left stays picked.
+pub fn move_all(mut s: State, move all: AskedAll) needs { Trash, std.sys.Fs, std.sys.Clock } {
+    if std.sys.Clock.now() - all.since < READ_NS {
+        s.asked_all = .Some(move all)
+        return
+    }
+    let (done, size, lost) = (0u64, 0u64, 0u64)
+    let trouble = ""
+    for item in all.items {
+        let fate = try { s.move_item(item)? } catch {
+            NotMoved { why } => {
+                trouble = "${ui.tokens.fit(item.name, 40, .Middle)} was not moved. $why"
+                break
+            }
+        }
+        if fate == .NotInBin { lost += 1 }
+        done += 1
+        size += item.size
+    }
+    s.binned += size
+    see_bin(mut s)
+    for i in 0..done { forget(mut s, all.items[i].id) }
+    if trouble == "" {
+        s.notice = "Moved $done items to the ${bin_name()}. Empty ${the_bin()} to free ${show_size(size)}."
+    } else {
+        s.notice = "Moved $done of ${all.items.len()} items to the ${bin_name()}. $trouble"
+        s.picked = [all.items[i].id for i in done..all.items.len() if s.scan.tree.chain(all.items[i].id)[0] == ROOT]
+        release(mut s)
+    }
+    if lost > 0 { s.notice = "$lost of $done items did not arrive in the ${bin_name()}. ${if on_mac() { "macOS" } else { "Windows" }} may have deleted them for good. $trouble" }
+}

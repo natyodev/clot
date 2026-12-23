@@ -62,6 +62,15 @@ priv shareable extern service MacKit {
     priv fn trash(files: MacObject, ask: MacRequest, item: MacObject, mut now_at: Option<MacObject>, mut wrong: Option<MacObject>) -> bool = "objc_msgSend";
     @target(os = "macos")
     priv fn description(wrong: MacObject, ask: MacRequest) -> Option<MacObject> = "objc_msgSend";
+    @target(os = "macos")
+    priv fn code(wrong: MacObject, ask: MacRequest) -> i64 = "objc_msgSend";
+
+    @target(os = "macos")
+    priv fn app_named(cls: MacClass, ask: MacRequest, id: MacObject) -> Option<MacObject> = "objc_msgSend";
+    @target(os = "macos")
+    priv fn event(cls: MacClass, ask: MacRequest, suite: u32, what: u32, app: MacObject, answer_as: i16, exchange: i32) -> Option<MacObject> = "objc_msgSend";
+    @target(os = "macos")
+    priv fn send(event: MacObject, ask: MacRequest, how: u64, seconds: f64, mut wrong: Option<MacObject>) -> Option<MacObject> = "objc_msgSend";
 }
 
 /// `text` with the zero C wants at its end.

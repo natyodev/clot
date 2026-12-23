@@ -195,17 +195,16 @@ priv fn hand_over(id: str) needs { WinRights, WinSys } fails { NotStarted } {
         let token = desktop_token()
         if token == 0 { fail NotStarted { why: "The Windows desktop is not running." } }
         defer { let _ = WinSys.close(token) }
-        let path: Vec<u16> = [0u16 for _ in 0..1024]
-        let len = WinRights.own_path(0, mut path.slice_mut(0, 1024), 1024).to_u64()
-        if len == 0 || len >= 1024 { fail NotStarted { why: "Clot does not know where it is." } }
-        let line = std.sys.utf8_to_utf16_nul("\"${text_of(path, len)}\" $UNINSTALL_HERE \"$id\"")
+        let own = own_path()
+        if own == "" { fail NotStarted { why: "Clot does not know where it is." } }
+        let line = std.sys.utf8_to_utf16_nul("\"$own\" $UNINSTALL_HERE \"$id\"")
         // A STARTUPINFOW with nothing but its own size, and room for a PROCESS_INFORMATION.
         let setup: [u64; 13] = [104, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
         let made: [u64; 3] = [0, 0, 0]
         // Without this, the uninstaller's window could open behind Clot.
         let _ = WinRights.let_come_forward(ANY_PROGRAM)
         let size = line.len()
-        if WinRights.start_with(token, 0, path.view_of(), mut line.slice_mut(0, size), 0, .None, .None, mut setup, mut made) == 0 {
+        if WinRights.start_with(token, 0, std.sys.utf8_to_utf16_nul(own).view_of(), mut line.slice_mut(0, size), 0, .None, .None, mut setup, mut made) == 0 {
             fail NotStarted { why: "Windows did not start it (error ${WinSys.last_error()})." }
         }
         let _ = WinSys.close(made[0])

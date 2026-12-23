@@ -8,7 +8,7 @@ priv fn moved(path: str, folder: bool, scanned: str) -> str needs { Trash, std.s
 /// The one test that uses the real Trash. It moves only a small file and a folder it made itself,
 /// and only when it is asked to, because it leaves them in the Trash.
 test "what a test made itself moves to the real Trash" {
-    provide { std.sys.Host, MacKit, MacTrash } {
+    provide { std.sys.Host, MacKit, MacSys, MacTrash } {
         if std.os.target() is .MacOs {
             let asked = std.sys.Env.var("CLOT_TRY_TRASH") ?? ""
             if asked == "" { return }
@@ -28,5 +28,34 @@ test "what a test made itself moves to the real Trash" {
 }
 
 test "a Mac keeps the folders macOS and its people need" {
-    provide { std.sys.MemFs, MacKit, std.sys.Env.Empty, MacTrash } { assert Trash.keep().folders.len() == 0 }
+    provide { std.sys.MemFs, MacKit, MacSys, std.sys.Env.Empty, MacTrash } { assert Trash.keep().folders.len() == 0 }
+}
+
+test "items are counted without opening their folder" {
+    provide { std.sys.Host, MacSys } {
+        if std.os.target() is .MacOs {
+            let folder = "${std.sys.temp_dir()}/clot-count-${std.sys.Clock.now()}"
+            std.sys.Fs.make_dir_all(folder)?
+            defer { let _ = try { std.sys.Fs.remove_tree(folder)? } catch { std.sys.IoError { .. } => {} } }
+            assert count_closed(folder).items == 0
+            std.sys.Fs.make_dir_all("$folder/one/inner")?
+            std.sys.Fs.write("$folder/two", [1u8])?
+            let two = count_closed(folder)
+            assert two.items == 2 && two.changed > 0 && !two.weighed
+            std.sys.Fs.write("$folder/.DS_Store", [1u8])?
+            assert count_closed(folder).items == 2
+            assert count_closed("$folder/none") == Bin { weighed: false }
+        }
+    }
+}
+
+/// This sends nothing to Finder: no test may empty anyone's Trash.
+test "Finder would be asked to empty the Trash, and an app that is not there is an error" {
+    provide { MacKit } {
+        if std.os.target() is .MacOs {
+            let says = in_pool<str>(|| -> str { if empty_event(FINDER) is .Some(event) { text_from(MacKit.description(event, ask("description"))) } else { "" } })
+            assert says.contains("'fndr'\\'empt'")
+            assert in_pool<i64>(|| -> i64 { send_empty("dev.natyo.no-such-app") }) != 0
+        }
+    }
 }

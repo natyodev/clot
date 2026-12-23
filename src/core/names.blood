@@ -5,4 +5,7 @@ pub fn on_mac() -> bool { std.os.target() is .MacOs }
 
 pub fn bin_name() -> str { if on_mac() { "Trash" } else { "Recycle Bin" } }
 
+/// The end of "until you empty ..." and the like.
+pub fn the_bin() -> str { if on_mac() { "it" } else { "the bin" } }
+
 pub fn finder_name() -> str { if on_mac() { "Finder" } else { "File Explorer" } }

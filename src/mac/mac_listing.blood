@@ -54,6 +54,8 @@ priv shareable extern service MacSys {
     @target(os = "macos")
     priv fn drive_of(@ptr path: [u8], @ptr mut into: [u8]) -> i32 = "statfs";
     @target(os = "macos")
+    priv fn about_item(@ptr path: [u8], @ptr mut into: [u8]) -> i32 = "lstat";
+    @target(os = "macos")
     priv fn close(fd: i32) -> i32 = "close";
     @target(os = "macos")
     priv fn mounts(@ptr mut into: [u8], size: i32, how: i32) -> i32 = "getfsstat";

@@ -70,18 +70,26 @@ priv fn is_there(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.exis
 
 /// Reads only the app's folder again, and puts what is still in it on the map.
 priv fn read_leftovers(mut s: State, app: Watched) needs { Folders, std.sys.Fs, std.tasks.Tasks } {
-    let .Some(id) = s.scan.tree.find_folder(app.path) else { return }
-    let rest = try { Scan.start(app.path)? } catch { std.sys.IoError { .. } => return }
-    while rest.step(BATCH) {}
-    if rest.tree.nodes[0].size == s.scan.tree.nodes[id.to_u64()].size { return }
+    if read_again(mut s, app.path) is .Some(size) {
+        count_again(mut s)
+        s.notice = "${ui.tokens.fit(app.app.name, 50, .Middle)} is uninstalled, but left ${show_size(size)} in its folder."
+    }
+}
+
+/// Reads one folder of the map again. Answers its new size if that is another one.
+pub fn read_again(mut s: State, path: str) -> Option<u64> needs { Folders, std.sys.Fs, std.tasks.Tasks } {
+    let .Some(id) = s.scan.tree.find_folder(path) else { return .None }
+    let newer = try { Scan.start(path)? } catch { std.sys.IoError { .. } => return .None }
+    while newer.step(BATCH) {}
+    let size = newer.tree.nodes[0].size
+    if size == s.scan.tree.nodes[id.to_u64()].size { return .None }
     leave_views(mut s, id, id)
-    s.scan.tree.refill(id, rest.tree)
-    count_again(mut s)
-    s.notice = "${ui.tokens.fit(app.app.name, 50, .Middle)} is uninstalled, but left ${show_size(rest.tree.nodes[0].size)} in its folder."
+    s.scan.tree.refill(id, newer.tree)
+    .Some(size)
 }
 
 /// Brings the totals and the free space up to date with the map.
-priv fn count_again(mut s: State) needs { Folders } {
+pub fn count_again(mut s: State) needs { Folders } {
     let root = s.scan.tree.nodes[0].name.clone()
     s.scan.drive = Folders.drive(root)
     s.summary.drive_total = s.scan.drive.total

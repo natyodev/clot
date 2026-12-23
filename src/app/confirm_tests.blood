@@ -222,3 +222,119 @@ test "a Mac app is uninstalled by moving all of it to the Trash, after the same 
         assert !std.sys.Fs.exists("/started")?
     }
 }
+
+test "emptying the bin asks first, and every way out leaves it full" {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, NoBackScan, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash, NoUninstaller } {
+        std.sys.Clock.Test.set_step(std.time.millis(1))
+        make_drive()?
+        std.sys.Fs.make_dir_all("/bin-of-test/old")?
+        let screen = Screen.open(scanned("/drive"))
+        let button = ui.key("root").child("page").child("top").child("empty")
+        for input in [ui.Input.Key { key: .Enter }, ui.Input.Key { key: .Escape }, ui.Input.Activate { id: answer("cancel") }] {
+            screen.input(.Activate { id: button })
+            assert screen.app.s.emptying is .Some(asked) && asked.bin == Bin { items: 1, size: 1000 }
+            std.sys.Clock.Test.advance(std.time.seconds(2))
+            screen.input(input)
+            assert !screen.app.s.asking() && screen.app.s.notice == "" && std.sys.Fs.exists("/bin-of-test/old")?
+        }
+        // The second click of a double click is no answer.
+        tell(mut screen.app.s, .EmptyBin)
+        tell(mut screen.app.s, .EmptyNow)
+        assert screen.app.s.asking() && std.sys.Fs.exists("/bin-of-test/old")?
+        std.sys.Clock.Test.advance(std.time.seconds(2))
+        screen.show()
+        screen.input(.Activate { id: answer("move") })
+        assert screen.app.s.notice == "Emptied the ${bin_name()} and freed ${show_size(1000)}." && !std.sys.Fs.exists("/bin-of-test")?
+        assert std.sys.Fs.exists("/drive/work/deep/data.zip")? && std.sys.Fs.exists("/drive/film.mp4")?
+        tell(mut screen.app.s, .EmptyBin)
+        assert !screen.app.s.asking() && screen.app.s.notice == "The ${bin_name()} is already empty."
+    }
+}
+
+test "a bin that changed is not emptied, and neither is any while a scan runs" {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, NoBackScan, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash, NoUninstaller } {
+        std.sys.Clock.Test.set_step(std.time.millis(1))
+        make_drive()?
+        std.sys.Fs.make_dir_all("/bin-of-test/old")?
+        let s = scanned("/drive")
+        tell(mut s, .EmptyNow)
+        tell(mut s, .EmptyBin)
+        std.sys.Clock.Test.advance(std.time.seconds(2))
+        std.sys.Fs.make_dir_all("/bin-of-test/newer")?
+        tell(mut s, .EmptyNow)
+        assert s.notice.starts_with("The ${bin_name()} was not emptied. What is in it changed") && std.sys.Fs.exists("/bin-of-test/old")?
+        tell(mut s, .EmptyBin)
+        std.sys.Clock.Test.advance(std.time.seconds(2))
+        s.scanning = true
+        tell(mut s, .EmptyNow)
+        tell(mut s, .EmptyBin)
+        assert !s.asking() && std.sys.Fs.exists("/bin-of-test/old")? && std.sys.Fs.exists("/bin-of-test/newer")?
+    }
+}
+
+test "the bin is looked for at the top of what was scanned" {
+    assert bin_folder("C:\\") == "C:\\$$Recycle.Bin" && bin_folder("D:\\games") == "D:\\games\\$$Recycle.Bin"
+}
+
+test "the button for the bin is there only while something is in it" {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, NoBackScan, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash, NoUninstaller } {
+        std.sys.Clock.Test.set_step(std.time.millis(1))
+        make_drive()?
+        let button = ui.key("root").child("page").child("top").child("empty")
+        let screen = Screen.open(scanned("/drive"))
+        assert screen.w.rect_of(button) is .None
+        // After a move from Clot it is there at once.
+        screen.ask("/drive/work")
+        screen.input(.Activate { id: answer("move") })
+        assert screen.w.rect_of(button) is .Some(_)
+        tell(mut screen.app.s, .EmptyBin)
+        std.sys.Clock.Test.advance(std.time.seconds(2))
+        tell(mut screen.app.s, .EmptyNow)
+        screen.show()
+        assert screen.w.rect_of(button) is .None
+        // What another app does shows at the next look.
+        std.sys.Fs.make_dir_all("/bin-of-test/other")?
+        tell(mut screen.app.s, .CheckBin)
+        screen.show()
+        assert screen.w.rect_of(button) is .Some(_)
+        std.sys.Fs.remove_tree("/bin-of-test")?
+        tell(mut screen.app.s, .CheckBin)
+        screen.show()
+        assert screen.w.rect_of(button) is .None
+    }
+    provide { std.sys.MemFs, PlainFolders, NoVolume, NoBackScan, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, NoTrash, NoUninstaller } {
+        make_drive()?
+        assert scanned("/drive").in_bin == 0
+    }
+}
+
+test "a bin that empties in its own time is watched until it is empty" {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, NoBackScan, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, SlowTrash, NoUninstaller } {
+        std.sys.Clock.Test.set_step(std.time.millis(1))
+        make_drive()?
+        std.sys.Fs.make_dir_all("/drive/.Trash")?
+        std.sys.Fs.write("/drive/.Trash/old", [1u8 for _ in 0..500_000])?
+        let s = scanned("/drive")
+        tell(mut s, .CheckBin)
+        assert s.in_bin == 1
+        tell(mut s, .EmptyBin)
+        assert s.emptying is .Some(asked) && asked.weight() == "about ${show_size(500_000)}"
+        std.sys.Clock.Test.advance(std.time.seconds(2))
+        tell(mut s, .EmptyNow)
+        tell(mut s, .LookEmpty)
+        assert !s.asking() && s.going is .Some(_) && s.notice == "${finder_name()} is emptying the ${bin_name()}..."
+        std.sys.Fs.remove("/drive/.Trash/old")?
+        tell(mut s, .LookEmpty)
+        assert s.going is .None && s.in_bin == 0 && s.notice == "Emptied the ${bin_name()} and freed about ${show_size(500_000)}."
+        assert s.scan.tree.find_folder("/drive/.Trash") is .Some(id) && s.scan.tree.nodes[id.to_u64()].size == 0
+        // Somebody who says no to Finder is not waited for forever.
+        std.sys.Fs.write("/drive/.Trash/new", [1u8])?
+        tell(mut s, .EmptyBin)
+        std.sys.Clock.Test.advance(std.time.seconds(2))
+        tell(mut s, .EmptyNow)
+        assert s.going is .Some(_)
+        std.sys.Clock.Test.advance(std.time.seconds(700))
+        tell(mut s, .LookEmpty)
+        assert s.going is .None && std.sys.Fs.exists("/drive/.Trash/new")?
+    }
+}

@@ -9,6 +9,9 @@ priv const ROOMY: f32 = 11.0
 /// The frame around what is in a folder.
 priv const FRAME: f32 = 1.5
 
+/// How much of a tile may stick out of a band that still holds all of it.
+priv const NEARLY: f32 = 1.0
+
 @derive(Copy)
 pub struct Tile {
     pub id: u32
@@ -129,6 +132,27 @@ pub fn tile_at(t: Tree, folder: u32, area: ui.Rect, x: f32, y: f32) -> Option<Ti
         depth += 1
     }
     found
+}
+
+/// The items a band pulled over the map touches. A folder that is all inside the band counts as one
+/// item; one that is only touched gives what the band touches in it. So no item is in another.
+pub fn tiles_in(t: Tree, folder: u32, area: ui.Rect, band: ui.Rect) -> Vec<u32> {
+    let out: Vec<u32> = []
+    add_touched(t, folder, area, band, 0, mut out)
+    out
+}
+
+priv fn add_touched(t: Tree, folder: u32, area: ui.Rect, band: ui.Rect, depth: u64, mut out: Vec<u32>) {
+    for tile in level(t, folder, area, depth) {
+        let at = tile.at
+        if at.x > band.right() || at.right() < band.x || at.y > band.bottom() || at.bottom() < band.y { continue }
+        let whole = at.x >= band.x - NEARLY && at.right() <= band.right() + NEARLY && at.y >= band.y - NEARLY && at.bottom() <= band.bottom() + NEARLY
+        if tile.open && !whole {
+            add_touched(t, tile.id, inside(at), band, depth + 1, mut out)
+        } else if t.nodes[tile.id.to_u64()].kind != .SmallFiles {
+            out.push(tile.id)
+        }
+    }
 }
 
 /// Where `id` is drawn, if it is on the map of `folder`.

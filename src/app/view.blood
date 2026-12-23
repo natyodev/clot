@@ -29,11 +29,11 @@ priv fn strip() -> f32 { if on_mac() { MAC_STRIP } else { 0.0 } }
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     let page = v.style(ui.Style { bg: .Some(rgb(NIGHT)), color: .Some(rgb(INK)) })
     v.stack("root", ui.Box { style: page, ..ui.Box.fill() }) { mut v =>
-        if s.asked is .None && s.leaving is .None {
+        if !s.asking() {
             v.key(ui.KeyIn.Char { ch: 'o' }, ui.Mods { cmd: true }, .Pick)
             v.key(ui.KeyIn.F { n: 5 }, ui.Mods {}, .Rescan)
         }
-        if s.menu is .None && s.item_menu is .None && s.asked is .None && s.leaving is .None {
+        if s.menu is .None && s.item_menu is .None && !s.asking() {
             v.key(ui.KeyIn.Backspace, ui.Mods {}, .Up)
             v.key(ui.KeyIn.Escape, ui.Mods {}, .Clear)
             v.key(click_key(RIGHT_CLICK), ui.Mods {}, .Aim(true))
@@ -81,6 +81,7 @@ priv fn draw_top(s: State, mut v: ui.View<Msg>) {
         }
         v.space()
         v.text_box("note", ui.tokens.fit(s.note, if tight { 30 } else { 48 }, .Right), .Hug, .Hug, words(mut v, 12.0, ui.FACE_REGULAR, BLOOD_BRIGHT))
+        if !s.scanning && s.in_bin > 0 { text_action(mut v, "empty", "Empty ${bin_name()}...", .EmptyBin) }
         text_action(mut v, "rescan", "Rescan", .Rescan)
     }
     rule(mut v, "top_line")
@@ -246,6 +247,12 @@ priv fn draw_bottom(s: State, mut v: ui.View<Msg>) {
     let node = s.scan.tree.nodes[id.to_u64()]
     let cells = ((v.width() - 280.0) / (12.0 * MONO_LETTER)).to_u64()
     v.row("bottom", ui.Box { h: .Fixed(BOTTOM), align: .Center, gap: 18.0, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
+        if s.picked.len() > 1 {
+            v.text_box("picked", "${s.picked.len()} items picked. Right-click one of them to move them all.", .Hug, .Hug, words(mut v, 12.0, ui.FACE_REGULAR, INK))
+            v.space()
+            v.text_box("size", show_size(s.picked_size()), .Hug, .Hug, mono)
+            return
+        }
         v.text_box("path", ui.tokens.fit(full_name(s.scan.tree, id), cells, .Middle), .Hug, .Hug, mono)
         v.space()
         if node.kind == .File { v.text_box("type", file_type(node.name).label(), .Hug, .Hug, muted) }

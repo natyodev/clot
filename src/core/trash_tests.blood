@@ -10,10 +10,33 @@ layer FolderTrash: Trash needs { std.sys.Fs } {
     fn move_in(path: str) -> Fate fails { NotMoved } {
         try {
             std.sys.Fs.make_dir_all("/bin-of-test")?
-            std.sys.Fs.rename(path, "/bin-of-test/item")?
+            let more = std.sys.Fs.list_lossless("/bin-of-test")?.entries.len()
+            std.sys.Fs.rename(path, if more == 0 { "/bin-of-test/item" } else { "/bin-of-test/item$more" })?
         } catch { std.sys.IoError { .. } => fail NotMoved { why: "The move failed." } }
         if path.contains("huge") { .NotInBin } else { .InBin }
     }
+    fn folder() -> Option<str> { .None }
+    fn in_bin() -> Bin fails { NotEmptied } {
+        let items = try { std.sys.Fs.list_lossless("/bin-of-test")?.entries.len() } catch { std.sys.IoError { .. } => 0 }
+        Bin { items, size: items * 1000 }
+    }
+    fn empty() -> bool fails { NotEmptied } {
+        try { std.sys.Fs.remove_tree("/bin-of-test")? } catch { std.sys.IoError { .. } => fail NotEmptied { why: "No." } }
+        true
+    }
+}
+
+/// A bin that another app empties in its own time, and that only tells how many items are in it.
+layer SlowTrash: Trash needs { std.sys.Fs } {
+    fn why_unable(_path: str) -> Option<str> { .None }
+    fn real_path(path: str) -> str fails { NotMoved } { path.clone() }
+    fn keep() -> Keep { Keep {} }
+    fn move_in(_path: str) -> Fate fails { NotMoved } { fail NotMoved { why: "No." } }
+    fn folder() -> Option<str> { .Some("/drive/.Trash") }
+    fn in_bin() -> Bin fails { NotEmptied } {
+        Bin { items: try { std.sys.Fs.list_lossless("/drive/.Trash")?.entries.len() } catch { std.sys.IoError { .. } => 0 }, weighed: false }
+    }
+    fn empty() -> bool fails { NotEmptied } { false }
 }
 
 /// Says it moved everything and moves nothing.
@@ -22,6 +45,9 @@ layer LyingTrash: Trash needs { std.sys.Fs } {
     fn real_path(path: str) -> str fails { NotMoved } { path.clone() }
     fn keep() -> Keep { Keep {} }
     fn move_in(_path: str) -> Fate fails { NotMoved } { .InBin }
+    fn folder() -> Option<str> { .None }
+    fn in_bin() -> Bin fails { NotEmptied } { Bin { items: 2, size: 9 } }
+    fn empty() -> bool fails { NotEmptied } { true }
 }
 
 /// A bin that is full.
@@ -30,6 +56,9 @@ layer FullTrash: Trash needs { std.sys.Fs } {
     fn real_path(path: str) -> str fails { NotMoved } { path.clone() }
     fn keep() -> Keep { Keep {} }
     fn move_in(_path: str) -> Fate fails { NotMoved } { fail NotMoved { why: "The bin is full." } }
+    fn folder() -> Option<str> { .None }
+    fn in_bin() -> Bin fails { NotEmptied } { Bin { items: 2, size: 9 } }
+    fn empty() -> bool fails { NotEmptied } { fail NotEmptied { why: "It is stuck." } }
 }
 
 priv fn make_items() needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -105,4 +134,24 @@ test "a failed move leaves the item alone, and a move that did nothing is not be
         assert refusal("/drive/game", true) == "Not available on this system yet."
         assert std.sys.Fs.exists("/drive/game/data/a")?
     }
+}
+
+/// Why the bin was not emptied, or nothing when it was.
+priv fn kept_full(shown: Bin) -> str needs { Trash } {
+    try {
+        let _ = empty_bin(shown)?
+        ""
+    } catch { NotEmptied { why } => why }
+}
+
+test "the bin is emptied only while it holds what was shown" {
+    provide { std.sys.MemFs, FolderTrash } {
+        make_items()?
+        assert refusal("/drive/film", false) == ""
+        assert kept_full(Bin {}).starts_with("What is in it changed") && std.sys.Fs.exists("/bin-of-test/item")?
+        assert kept_full(Bin { items: 1, size: 1000 }) == ""
+        assert !std.sys.Fs.exists("/bin-of-test/item")? && std.sys.Fs.exists("/drive/game/data/a")?
+    }
+    provide { std.sys.MemFs, LyingTrash } { assert kept_full(Bin { items: 2, size: 9 }).starts_with("Some of it is still there") }
+    provide { std.sys.MemFs, FullTrash } { assert kept_full(Bin { items: 2, size: 9 }) == "It is stuck." }
 }

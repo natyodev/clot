@@ -1,8 +1,23 @@
 /// The Trash of the Mac, through the call that Finder's own Trash is for. It moves an item there
-/// or fails, and never deletes. Nothing here can delete a file by itself.
+/// or fails, and never deletes. Nothing here can delete a file by itself: emptying the Trash is
+/// left to Finder, because macOS lets no other app look into it.
 namespace clot
 
-pub layer MacTrash: Trash needs { MacKit, std.sys.Fs, std.sys.Env } {
+priv const FINDER: str = "com.apple.finder"
+/// `fndr` and `empt`: what a script sends for `tell application "Finder" to empty trash`.
+priv const FINDER_SUITE: u32 = 0x666e_6472
+priv const EMPTY_TRASH: u32 = 0x656d_7074
+/// Wait for no answer, and let Finder come to the front to ask something.
+priv const SEND_AND_GO_ON: u64 = 0x1 | 0x30 | 0x40
+/// The person did not let Clot control Finder.
+priv const NOT_ALLOWED: i64 = -1743
+
+/// Offsets inside a `struct stat`, and its size.
+priv const STAT_LINKS: u64 = 6
+priv const STAT_CHANGED: u64 = 48
+priv const STAT_SIZE: u64 = 144
+
+pub layer MacTrash: Trash needs { MacKit, MacSys, std.sys.Fs, std.sys.Env } {
     fn why_unable(_path: str) -> Option<str> { .None }
 
     fn real_path(path: str) -> str fails { NotMoved } {
@@ -19,6 +34,21 @@ pub layer MacTrash: Trash needs { MacKit, std.sys.Fs, std.sys.Env } {
         let (now_at, wrong) = in_pool<(str, str)>(|| -> (str, str) { ask_for_trash(path) })
         if wrong != "" { fail NotMoved { why: wrong } }
         if now_at.contains("/.Trash/") || now_at.contains("/.Trashes/") { .InBin } else { .NotInBin }
+    }
+
+    fn folder() -> Option<str> { if std.sys.Env.var("HOME") is .Some(home) { .Some("$home/.Trash") } else { .None } }
+
+    fn in_bin() -> Bin fails { NotEmptied } {
+        let home = std.sys.Env.var("HOME") ?? ""
+        if home == "" { fail NotEmptied { why: "Clot does not know whose it is." } }
+        count_closed("$home/.Trash")
+    }
+
+    fn empty() -> bool fails { NotEmptied } {
+        let code = in_pool<i64>(|| -> i64 { send_empty(FINDER) })
+        if code == NOT_ALLOWED { fail NotEmptied { why: "Only Finder can empty it. You can let Clot ask Finder in System Settings, Privacy & Security, Automation." } }
+        if code != 0 { fail NotEmptied { why: "Finder does not answer (error $code)." } }
+        false
     }
 }
 
@@ -52,4 +82,45 @@ priv fn is_running(path: str) -> bool needs { MacKit } {
         }
     }
     false
+}
+
+/// How many items are in a folder that may not be opened. macOS counts them as links to it, with
+/// two for the folder itself, and Finder's own hidden file is no item.
+priv fn count_closed(folder: str) -> Bin needs { MacSys } {
+    let bin = Bin { weighed: false }
+    if std.os.target() is .MacOs {
+        let about: Vec<u8> = Vec.filled(STAT_SIZE, 0u8)
+        if MacSys.about_item(zero_ended(folder).view_of(), mut about.slice_mut(0, STAT_SIZE)) != 0 { return bin }
+        let links = about[STAT_LINKS].to_u64() + about[STAT_LINKS + 1].to_u64() * 256
+        let (seconds, rest) = (std.bytes.load_u64_le(about.view_of(), STAT_CHANGED), std.bytes.load_u64_le(about.view_of(), STAT_CHANGED + 8))
+        let own: u64 = if MacSys.about_item(zero_ended("$folder/.DS_Store").view_of(), mut about.slice_mut(0, STAT_SIZE)) == 0 { 3 } else { 2 }
+        bin.items = if links > own { links - own } else { 0 }
+        bin.changed = seconds * 1_000_000_000 + rest
+    }
+    bin
+}
+
+/// What is sent to the app called `app`, or `.None`.
+priv fn empty_event(app: str) -> Option<MacObject> needs { MacKit } {
+    if std.os.target() is .MacOs {
+        let kind = mac_class("NSAppleEventDescriptor")
+        let .Some(name) = mac_string(app) else { return .None }
+        let .Some(to) = MacKit.app_named(kind, ask("descriptorWithBundleIdentifier:"), name) else { return .None }
+        MacKit.event(kind, ask("appleEventWithEventClass:eventID:targetDescriptor:returnID:transactionID:"), FINDER_SUITE, EMPTY_TRASH, to, -1, 0)
+    } else {
+        .None
+    }
+}
+
+/// Asks the app to empty the Trash, and answers macOS's error or 0. The first time, macOS asks
+/// the person whether Clot may.
+priv fn send_empty(app: str) -> i64 needs { MacKit } {
+    if std.os.target() is .MacOs {
+        let .Some(event) = empty_event(app) else { return -1 }
+        let wrong: Option<MacObject> = .None
+        let _ = MacKit.send(event, ask("sendEventWithOptions:timeout:error:"), SEND_AND_GO_ON, 60.0, mut wrong)
+        if wrong is .Some(w) { MacKit.code(w, ask("code")) } else { 0 }
+    } else {
+        -1
+    }
 }

@@ -7,7 +7,11 @@ const SHOWN: u64 = 20
 
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
     if std.os.target() is .Windows {
-        provide { std.tasks.PoolTasks, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, WinSys, WinFolders, WinDrive, WinVolume, NoBackScan, WinMessages, WinRightClicks, WinRun, WinFileManager, WinShell, WinTrash, WinRegistry, WinRights, WinUninstaller, WinIcons, WinAppIcon } { run() }
+        provide { std.tasks.PoolTasks, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, WinSys, WinFolders, WinDrive, WinVolume, NoBackScan, WinMessages, WinRightClicks, WinRun, WinFileManager, WinShell, WinTrash, WinRegistry, WinRights, WinUninstaller, WinIcons, WinAppIcon } {
+            // Then the Clot that has the rights does everything else.
+            if opened_as_admin(std.os.args()) { return 0 }
+            run()
+        }
     } else if std.os.target() is .MacOs {
         provide { std.tasks.PoolTasks, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, MacSys, MacSearch, MacFolders, NoVolume, ListBackScan(), MacClicks, MacRightClicks, MacKit, MacFinder, MacTrash, MacUninstaller, NativeAppIcon } { run() }
     } else {

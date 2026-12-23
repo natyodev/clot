@@ -24,6 +24,8 @@
 	<string>public.app-category.utilities</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Clot asks Finder to empty the Trash, and only after you said yes to that in Clot.</string>
 	<key>NSDesktopFolderUsageDescription</key>
 	<string>Clot adds up what is in here to show what fills your disk. It only reads names and sizes.</string>
 	<key>NSDocumentsFolderUsageDescription</key>

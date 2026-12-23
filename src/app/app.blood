@@ -24,6 +24,11 @@ pub enum Msg {
     /// Reads a bit more. It names its scan, so one left over from an older scan does nothing.
     Step(u64)
     Select(u32)
+    /// The button went down on an item, or beside all of them, at a place in the view.
+    Press(Option<u32>, f32, f32)
+    /// Pulls the band to a place in a view of this width and height.
+    Pull(f32, f32, f32, f32)
+    Release
     Hover(Option<u32>)
     /// Zooms into a folder, or into the folder a file is in.
     Open(u32)
@@ -53,11 +58,21 @@ pub enum Msg {
     HideNotice
     /// Moves the item in question to the bin. Only the button in the question sends this.
     MoveNow
+    /// Moves all items in question there. Only the button in the question sends this.
+    MoveAllNow
     /// Starts the uninstaller in question. Only the button in the question sends this.
     UninstallNow
+    /// Looks whether there is anything in the bin, and again a little later.
+    CheckBin
+    /// Asks whether to empty the bin.
+    EmptyBin
+    /// Empties it. Only the button in the question sends this.
+    EmptyNow
+    /// Looks whether the system is done emptying it.
+    LookEmpty
     /// Looks whether apps that were being uninstalled are gone.
     Look
-    /// Answers either question with no.
+    /// Answers any question with no.
     CancelMove
 }
 
@@ -81,6 +96,11 @@ pub struct State {
     pub folder: u32 = ROOT
     pub selected: Option<u32> = .None
     pub hover: Option<u32> = .None
+    /// Two or more items picked with the band. None of them is inside another.
+    pub picked: Vec<u32> = []
+    /// Where the button went down, until it is up again, and the band pulled from there.
+    pub press: Option<(f32, f32)> = .None
+    pub band: Option<ui.Rect> = .None
     pub note: str = ""
     pub aiming: bool = false
     pub item_menu: Option<ItemMenu> = .None
@@ -88,8 +108,20 @@ pub struct State {
     pub notice: str = ""
     /// The item that may go to the bin, while the question is on screen.
     pub asked: Option<Asked> = .None
+    /// The same for all the picked items together.
+    pub asked_all: Option<AskedAll> = .None
     /// The app that may be uninstalled, while that question is on screen.
     pub leaving: Option<Leaving> = .None
+    /// What was in the bin, while the question about emptying it is on screen.
+    pub emptying: Option<Emptying> = .None
+    /// How many items were in the bin at the last look, and whether the next look is on its way.
+    pub in_bin: u64 = 0
+    priv checking: bool = false
+    /// What moved to the bin since the scan, in bytes.
+    pub binned: u64 = 0
+    /// What the system is deleting from the bin right now, and whether the next look is on its way.
+    pub going: Option<Emptying> = .None
+    priv looking: bool = false
     /// Apps whose uninstallers were started, and whether the next look at them is on its way.
     pub watched: Vec<Watched> = []
     pub watching: bool = false
@@ -116,6 +148,11 @@ priv const BATCH: u64 = 1024
 priv const STEP_NS: u64 = 20_000_000
 priv const LAYOUT_NS: u64 = 250_000_000
 priv const BEAT_MS: i64 = 33
+/// Time between two looks at the bin, or longer when looking takes long.
+priv const BIN_MS: i64 = 4000
+/// The same while the system empties it, and how long Clot waits for that.
+priv const EMPTY_MS: i64 = 300
+priv const EMPTY_NS: u64 = 600_000_000_000
 priv const ROWS: u64 = 100
 priv const RECENT: u64 = 5
 /// How long the question has to be on screen before it takes yes for an answer.
@@ -154,8 +191,22 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Folde
             scan_folder(mut s, path, mut cmds)
             s.view = view
         }
-        .Step(run) => if run == s.run && s.scanning { read_more(mut s, mut cmds) }
-        .Select(id) => s.selected = .Some(id)
+        .Step(run) => if run == s.run && s.scanning {
+            read_more(mut s, mut cmds)
+            if !s.scanning { see_bin(mut s) }
+        }
+        .Select(id) => {
+            s.selected = .Some(id)
+            s.picked = []
+        }
+        .Press(id, x, y) => {
+            s.selected = id
+            s.picked = []
+            s.press = .Some((x, y))
+            s.band = .None
+        }
+        .Pull(x, y, w, h) => pull_to(mut s, x, y, w, h)
+        .Release => release(mut s)
         .Hover(id) => s.hover = id
         .Open(id) => {
             if s.scan.tree.nodes[id.to_u64()].kind == .Dir {
@@ -170,9 +221,13 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Folde
             go_to(mut s, up)
             s.selected = .Some(from)
         }
-        .Clear => s.selected = .None
+        .Clear => {
+            s.selected = .None
+            s.picked = []
+        }
         .Show(view) => {
             s.view = view
+            s.picked = []
             s.hover = .None
         }
         .ShowOnMap(id) => {
@@ -190,7 +245,10 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Folde
         }
         .Aim(on) => s.aiming = on
         .OpenItem(id, x, y) => open_item_menu(mut s, id, x, y)
-        .MenuKey => if s.selected is .Some(id) { open_item_menu(mut s, id, KEY_MENU_X, KEY_MENU_Y) }
+        .MenuKey => {
+            let id = if s.picked.len() > 0 { Option.Some(s.picked[0]) } else { s.selected }
+            if id is .Some(at) { open_item_menu(mut s, at, KEY_MENU_X, KEY_MENU_Y) }
+        }
         .ItemRow(row) => if s.item_menu.take() is .Some(menu) {
             menu.row = row
             s.item_menu = .Some(move menu)
@@ -199,16 +257,39 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Folde
         .Do(action) => if s.item_menu.take() is .Some(menu) { do_action(mut s, move menu, action, mut cmds) }
         .HideNotice => s.notice = ""
         .MoveNow => if s.asked.take() is .Some(asked) { move_asked(mut s, move asked) }
+        .MoveAllNow => if s.asked_all.take() is .Some(all) { move_all(mut s, move all) }
         .UninstallNow => if s.leaving.take() is .Some(leaving) { uninstall(mut s, move leaving, mut cmds) }
+        .CheckBin => {
+            let began = std.sys.Clock.now()
+            if !s.scanning { see_bin(mut s) }
+            let took = ((std.sys.Clock.now() - began) / 1_000_000).to_i64()
+            cmds.after(std.time.millis(std.num.max<i64>(BIN_MS, took * 100)), .CheckBin)
+        }
+        .EmptyBin => ask_to_empty(mut s)
+        .EmptyNow => if s.emptying.take() is .Some(asked) { empty_now(mut s, asked) }
+        .LookEmpty => {
+            s.looking = false
+            look_empty(mut s)
+        }
         .Look => look(mut s, mut cmds)
         .CancelMove => {
             s.asked = .None
+            s.asked_all = .None
             s.leaving = .None
+            s.emptying = .None
         }
     }
     if s.scanning && s.beating != s.run {
         s.beating = s.run
         cmds.after(std.time.millis(BEAT_MS), .Beat(s.run))
+    }
+    if s.going is .Some(_) && !s.looking {
+        s.looking = true
+        cmds.after(std.time.millis(EMPTY_MS), .LookEmpty)
+    }
+    if !s.checking {
+        s.checking = true
+        cmds.after(std.time.millis(BIN_MS), .CheckBin)
     }
     fill_rows(mut s)
 }
@@ -233,6 +314,11 @@ priv fn scan_folder(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) needs { Fol
 priv fn open_item_menu(mut s: State, id: u32, x: f32, y: f32) needs { Uninstaller, Trash, std.sys.Fs } {
     s.aiming = false
     s.menu = .None
+    if s.is_picked(id) {
+        s.item_menu = .Some(ItemMenu { id, x, y, why: s.why_all_stay(), many: s.picked.len() })
+        return
+    }
+    s.picked = []
     s.selected = .Some(id)
     let offer: Offer = if s.scanning || s.scan.tree.chain(id)[0] != ROOT { .Nothing } else { find_uninstaller(s.scan.tree, id) }
     // An app that is uninstalled by moving it has to be one that may move.
@@ -241,7 +327,7 @@ priv fn open_item_menu(mut s: State, id: u32, x: f32, y: f32) needs { Uninstalle
 }
 
 /// Why this item cannot go to the bin right now, or `.None` when it can.
-priv fn State.why_item_stays(s: State, id: u32) -> Option<str> needs { Trash, std.sys.Fs } {
+pub fn State.why_item_stays(s: State, id: u32) -> Option<str> needs { Trash, std.sys.Fs } {
     let t = s.scan.tree
     if s.scanning { return .Some("Wait until the scan is done.") }
     if t.nodes[id.to_u64()].kind == .SmallFiles || t.chain(id)[0] != ROOT { return .Some("This is not one item.") }
@@ -249,6 +335,7 @@ priv fn State.why_item_stays(s: State, id: u32) -> Option<str> needs { Trash, st
 }
 
 priv fn do_action(mut s: State, move menu: ItemMenu, action: Action, mut cmds: ui.Cmds<Msg>) needs { Folders, Volume, BackScan, FileManager, Uninstaller, Trash, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    if menu.many > 0 { return do_with_all(mut s, action) }
     let id = menu.id
     // Small files have no path of their own, so their folder stands in.
     let small = s.scan.tree.nodes[id.to_u64()].kind == .SmallFiles
@@ -268,10 +355,21 @@ priv fn do_action(mut s: State, move menu: ItemMenu, action: Action, mut cmds: u
         }
         .AppsList => try { Uninstaller.show_list()? } catch { NotStarted { why } => s.notice = "The list of apps did not open. $why" }
         .ToBin => if s.why_item_stays(id) is .None {
-            let node = s.scan.tree.nodes[id.to_u64()]
-            s.asked = .Some(Asked { id, name: node.name.clone(), path, folder: node.kind == .Dir, size: node.size, files: node.files, since: std.sys.Clock.now() })
+            s.asked = .Some(s.asked_about(id))
         }
     }
+}
+
+/// What the question says about an item.
+pub fn State.asked_about(s: State, id: u32) -> Asked needs { std.sys.Clock } {
+    let node = s.scan.tree.nodes[id.to_u64()]
+    Asked { id, name: node.name.clone(), path: s.scan.tree.path(id), folder: node.kind == .Dir, size: node.size, files: node.files, since: std.sys.Clock.now() }
+}
+
+/// Moves one item the person said yes to, if it is still what the question was about.
+pub fn State.move_item(s: State, asked: Asked) -> Fate needs { Trash, std.sys.Fs } fails { NotMoved } {
+    if s.scanning || s.scan.tree.chain(asked.id)[0] != ROOT || s.scan.tree.path(asked.id) != asked.path { fail NotMoved { why: "The scan changed. Try again." } }
+    move_to_bin(asked.path, asked.folder, s.scan.tree.nodes[0].name)?
 }
 
 /// Moves the item the person said yes to. `move_to_bin` checks everything again first.
@@ -281,20 +379,18 @@ priv fn move_asked(mut s: State, move asked: Asked) needs { Trash, std.sys.Fs, s
         s.asked = .Some(move asked)
         return
     }
-    let still_that = !s.scanning && s.scan.tree.chain(asked.id)[0] == ROOT && s.scan.tree.path(asked.id) == asked.path
-    let fate = try {
-        if !still_that { fail NotMoved { why: "The scan changed. Try again." } }
-        move_to_bin(asked.path, asked.folder, s.scan.tree.nodes[0].name)?
-    } catch {
+    let fate = try { s.move_item(asked)? } catch {
         NotMoved { why } => {
             s.notice = "${ui.tokens.fit(asked.name, 50, .Middle)} was not moved. $why"
             return
         }
     }
+    s.binned += asked.size
+    see_bin(mut s)
     forget(mut s, asked.id)
     let name = ui.tokens.fit(asked.name, 60, .Middle)
     s.notice = match fate {
-        .InBin => "Moved $name to the ${bin_name()}. Empty ${if on_mac() { "it" } else { "the bin" }} to free ${show_size(asked.size)}."
+        .InBin => "Moved $name to the ${bin_name()}. Empty ${the_bin()} to free ${show_size(asked.size)}."
         .NotInBin => "$name is gone, but it did not arrive in the ${bin_name()}. ${if on_mac() { "macOS" } else { "Windows" }} may have deleted it for good."
     }
 }
@@ -320,6 +416,75 @@ priv fn uninstall(mut s: State, move leaving: Leaving, mut cmds: ui.Cmds<Msg>) n
     watch(mut s, Watched { app: Installed { name: leaving.app.name.clone(), id: leaving.app.id.clone() }, path: leaving.what.path.clone(), size: leaving.what.size }, mut cmds)
 }
 
+/// Looks what is in the bin. One that cannot be read counts as empty.
+pub fn see_bin(mut s: State) needs { Trash } { s.in_bin = try { Trash.in_bin()?.items } catch { NotEmptied { .. } => 0 } }
+
+priv fn ask_to_empty(mut s: State) needs { Trash, std.sys.Clock } {
+    if s.scanning { return }
+    let bin = try { Trash.in_bin()? } catch {
+        NotEmptied { why } => {
+            s.notice = "The ${bin_name()} cannot be emptied. $why"
+            return
+        }
+    }
+    s.in_bin = bin.items
+    if bin.items == 0 {
+        s.notice = "The ${bin_name()} is already empty."
+        return
+    }
+    let size: Option<u64> = if bin.weighed { Option.Some(bin.size) } else if s.scan.tree.find_folder(s.bin_folder()) is .Some(id) { .Some(s.scan.tree.nodes[id.to_u64()].size + s.binned) } else { .None }
+    s.emptying = .Some(Emptying { bin, size, about: !bin.weighed, since: std.sys.Clock.now() })
+}
+
+/// Empties the bin the person said yes to. `empty_bin` checks that it is still the same first.
+priv fn empty_now(mut s: State, asked: Emptying) needs { Folders, Trash, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    if std.sys.Clock.now() - asked.since < READ_NS {
+        s.emptying = .Some(asked)
+        return
+    }
+    if s.scanning { return }
+    s.notice = try {
+        if empty_bin(asked.bin)? { emptied(asked) } else {
+            s.going = .Some(Emptying { since: std.sys.Clock.now(), ..asked })
+            "${finder_name()} is emptying the ${bin_name()}..."
+        }
+    } catch { NotEmptied { why } => "The ${bin_name()} was not emptied. $why" }
+    // Even a failure may have deleted some of it.
+    if s.going is .None { read_bin_again(mut s) }
+}
+
+priv fn emptied(what: Emptying) -> str { "Emptied the ${bin_name()}${if what.size is .Some(_) { " and freed ${what.weight()}" } else { "" }}." }
+
+/// Tells when the system is done, or stops waiting for it. The person may have said no to Finder.
+priv fn look_empty(mut s: State) needs { Folders, Trash, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let .Some(what) = s.going else { return }
+    // Not knowing what is in it is not the same as empty.
+    let left = try { Trash.in_bin()?.items } catch { NotEmptied { .. } => return s.going = .None }
+    if left == 0 {
+        s.going = .None
+        s.notice = emptied(what)
+        read_bin_again(mut s)
+    } else if std.sys.Clock.now() - what.since > EMPTY_NS {
+        s.going = .None
+    }
+}
+
+priv fn read_bin_again(mut s: State) needs { Folders, Trash, std.sys.Fs, std.tasks.Tasks } {
+    see_bin(mut s)
+    // The scan that runs reads it anyway.
+    if s.scanning { return }
+    if s.in_bin == 0 { s.binned = 0 }
+    let folder = s.bin_folder()
+    let _ = read_again(mut s, folder)
+    count_again(mut s)
+}
+
+/// Where the bin is on the map.
+priv fn State.bin_folder(s: State) -> str needs { Trash } { Trash.folder() ?? bin_folder(s.scan.tree.nodes[0].name) }
+
+/// Where Windows keeps the bin of a drive.
+priv fn bin_folder(drive: str) -> str { if drive.ends_with("\\") { "$drive$$Recycle.Bin" } else { "$drive\\$$Recycle.Bin" } }
+
 /// Takes an item that is gone out of everything on screen.
 priv fn forget(mut s: State, id: u32) {
     leave_views(mut s, id, s.scan.tree.parent(id) ?? ROOT)
@@ -331,6 +496,7 @@ priv fn leave_views(mut s: State, id: u32, instead: u32) {
     if s.scan.tree.chain(s.folder).contains(id) { s.folder = instead }
     if s.item_menu is .Some(menu) && s.scan.tree.chain(menu.id).contains(id) { s.item_menu = .None }
     s.selected = .None
+    s.picked = []
     s.hover = .None
     s.biggest = []
     s.biggest_run = 0
@@ -351,6 +517,7 @@ priv fn go_to(mut s: State, folder: u32) {
     s.view = .Map
     s.folder = folder
     s.selected = .None
+    s.picked = []
     s.hover = .None
     s.rev += 1
 }
@@ -390,7 +557,7 @@ priv fn start(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) needs { Folders, 
     let summary = Summary { progress: scan.progress() }
     let watched: Vec<Watched> = []
     while s.watched.try_pop() is .Some(app) { watched.push(move app) }
-    s = State { watched: move watched, watching: s.watching, fast: move fast, beside, summary, home: s.home.clone(), drives: s.drives.clone(), scan: move scan, scanning: true, rev: s.rev + 1, run: s.run + 1, began: now, laid_out: now }
+    s = State { watched: move watched, watching: s.watching, in_bin: s.in_bin, checking: s.checking, going: s.going, looking: s.looking, fast: move fast, beside, summary, home: s.home.clone(), drives: s.drives.clone(), scan: move scan, scanning: true, rev: s.rev + 1, run: s.run + 1, began: now, laid_out: now }
     cmds.after(std.time.millis(0), .Step(s.run))
 }
 
@@ -443,6 +610,7 @@ priv fn take_scan(mut s: State, move done: Scan) {
     s.scanning = false
     // The open menu was about an item of the tree that just went away.
     s.item_menu = .None
+    s.picked = []
     sum_up(mut s)
 }
 
