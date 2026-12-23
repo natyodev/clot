@@ -201,7 +201,7 @@ priv fn draw_summary(s: State, w: f32, mut v: ui.View<Msg>) {
     let drive_w = if tight { 300.0 } else { w * 0.36 }
     v.row("summary", ui.Box { w: .Fixed(w), h: .Fixed(BAND), gap: 8.0, pad: ui.Insets { left: EDGE, right: EDGE, top: 14.0, bottom: 6.0 } }) { mut v =>
         if has_drive { draw_drive(s, drive_w, mut v) }
-        draw_fact(mut v, "found", "Space used on disk", show_size(root.size))
+        draw_fact(mut v, "found", "Used on disk", show_size(root.size))
         draw_fact(mut v, "files", "Files", show_count(root.files))
         draw_fact(mut v, "time", "Scan took", show_time(s.summary.millis))
         draw_fact(mut v, "unreadable", "Could not be read", "${show_count(s.scan.unreadable)}${if s.scan.unreadable == 1 { " item" } else { " items" }}")
