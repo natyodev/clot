@@ -8,7 +8,7 @@ priv const IMAGE_ICON: u32 = 1
 /// Windows keeps the picture and cleans it up.
 priv const SHARED: u32 = 0x8000
 priv const SET_ICON: u32 = 0x80
-/// The width of the icon in the title bar, and of the one in the taskbar.
+/// The width of the icon in the title bar, and of what Windows calls a big icon.
 priv const SMALL_WIDTH: i32 = 49
 priv const BIG_WIDTH: i32 = 11
 
@@ -31,8 +31,9 @@ pub layer WinAppIcon: AppIcon needs { WinIcons } {
             let window = WinIcons.active_window()
             if window == 0 { return false }
             // The message says which of the two it brings: 0 for the small one, 1 for the big one.
-            for (which, width) in [(0u64, SMALL_WIDTH), (1u64, BIG_WIDTH)] {
-                let side = WinIcons.measure(width)
+            // The taskbar draws the big one at three quarters of its size, and blurs it unless it
+            // already is that small.
+            for (which, side) in [(0u64, WinIcons.measure(SMALL_WIDTH)), (1u64, WinIcons.measure(BIG_WIDTH) * 3 / 4)] {
                 let icon = WinIcons.load(WinIcons.this_program(.None), ICON, IMAGE_ICON, side, side, SHARED)
                 if icon != 0 { let _ = WinIcons.post(window, SET_ICON, which, icon) }
             }
