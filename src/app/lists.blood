@@ -99,7 +99,7 @@ pub fn draw_types(s: State, area: ui.Rect, mut v: ui.View<Msg>) {
     let about = if total == 0 {
         "No files counted yet."
     } else if s.moved {
-        "Everything the last scan found, by type of file. What you moved to the Recycle Bin since is still in these numbers."
+        "Everything the last scan found, by type of file. What went away since is still in these numbers."
     } else {
         "Everything in this scan, by type of file."
     }

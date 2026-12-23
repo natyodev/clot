@@ -200,3 +200,56 @@ test "a double click does not start an uninstaller, and a scan offers none" {
         assert screen.app.s.item_menu is .Some(menu) && menu.offer is .Nothing
     }
 }
+
+test "emptying the bin asks first, and every way out leaves it full" {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash, NoUninstaller } {
+        std.sys.Clock.Test.set_step(std.time.millis(1))
+        make_drive()?
+        std.sys.Fs.make_dir_all("/bin-of-test/old")?
+        let screen = Screen.open(scanned("/drive"))
+        let button = ui.key("root").child("page").child("top").child("empty")
+        for input in [ui.Input.Key { key: .Enter }, ui.Input.Key { key: .Escape }, ui.Input.Activate { id: answer("cancel") }] {
+            screen.input(.Activate { id: button })
+            assert screen.app.s.emptying is .Some(asked) && asked.bin == Bin { items: 1, size: 1000 }
+            std.sys.Clock.Test.advance(std.time.seconds(2))
+            screen.input(input)
+            assert !screen.app.s.asking() && screen.app.s.notice == "" && std.sys.Fs.exists("/bin-of-test/old")?
+        }
+        // The second click of a double click is no answer.
+        tell(mut screen.app.s, .EmptyBin)
+        tell(mut screen.app.s, .EmptyNow)
+        assert screen.app.s.asking() && std.sys.Fs.exists("/bin-of-test/old")?
+        std.sys.Clock.Test.advance(std.time.seconds(2))
+        screen.show()
+        screen.input(.Activate { id: answer("move") })
+        assert screen.app.s.notice == "Emptied the Recycle Bin and freed 1000 B." && !std.sys.Fs.exists("/bin-of-test")?
+        assert std.sys.Fs.exists("/drive/work/deep/data.zip")? && std.sys.Fs.exists("/drive/film.mp4")?
+        tell(mut screen.app.s, .EmptyBin)
+        assert !screen.app.s.asking() && screen.app.s.notice == "The Recycle Bin is already empty."
+    }
+}
+
+test "a bin that changed is not emptied, and neither is any while a scan runs" {
+    provide { std.sys.MemFs, PlainFolders, NoVolume, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, ui.desktop.Host.Memory, NotingFiles, FolderTrash, NoUninstaller } {
+        std.sys.Clock.Test.set_step(std.time.millis(1))
+        make_drive()?
+        std.sys.Fs.make_dir_all("/bin-of-test/old")?
+        let s = scanned("/drive")
+        tell(mut s, .EmptyNow)
+        tell(mut s, .EmptyBin)
+        std.sys.Clock.Test.advance(std.time.seconds(2))
+        std.sys.Fs.make_dir_all("/bin-of-test/newer")?
+        tell(mut s, .EmptyNow)
+        assert s.notice.starts_with("The Recycle Bin was not emptied. What is in it changed") && std.sys.Fs.exists("/bin-of-test/old")?
+        tell(mut s, .EmptyBin)
+        std.sys.Clock.Test.advance(std.time.seconds(2))
+        s.scanning = true
+        tell(mut s, .EmptyNow)
+        tell(mut s, .EmptyBin)
+        assert !s.asking() && std.sys.Fs.exists("/bin-of-test/old")? && std.sys.Fs.exists("/bin-of-test/newer")?
+    }
+}
+
+test "the bin is looked for at the top of what was scanned" {
+    assert bin_folder("C:\\") == "C:\\$$Recycle.Bin" && bin_folder("D:\\games") == "D:\\games\\$$Recycle.Bin"
+}

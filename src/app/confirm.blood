@@ -1,4 +1,4 @@
-/// The questions before anything moves to the Recycle Bin or is uninstalled. They look like
+/// The questions before anything moves to the Recycle Bin, is uninstalled, or is deleted from the bin. They look like
 /// nothing else in Clot: bone white, between black and yellow stripes.
 namespace clot
 
@@ -31,11 +31,22 @@ pub struct Leaving {
     pub what: Asked
 }
 
+/// What was in the Recycle Bin when the question about emptying it came up.
+@derive(Copy)
+pub struct Emptying { pub bin: Bin, pub since: u64 }
+
+/// Whether a question is on screen.
+pub fn State.asking(s: State) -> bool { s.asked is .Some(_) || s.leaving is .Some(_) || s.emptying is .Some(_) }
+
 pub fn Leaving.is_steam(leaving: Leaving) -> bool { leaving.app.id.starts_with("steam:") }
 
 /// What a question says, and what its first button does.
 priv struct Question {
     ask: str
+    name: str
+    /// The whole path.
+    place: str
+    amount: str
     /// Below the size, in gray.
     calm: str
     /// Below that, in red: the first line in bold.
@@ -47,20 +58,29 @@ priv struct Question {
 pub fn draw_confirm(s: State, mut v: ui.View<Msg>) {
     if s.asked is .Some(asked) {
         let red: Vec<str> = if is_installed(asked.path) { ["This belongs to an installed program.", "Uninstalling it, from its menu or in Windows Settings, is the cleaner way."] } else { [] }
-        draw_question(mut v, asked, Question {
-            ask: "Move this to the Recycle Bin?", calm: "It stays in the Recycle Bin, and the space stays taken, until you empty the bin.", red, yes: "Move to Recycle Bin", go: .MoveNow
+        draw_question(mut v, Question {
+            ask: "Move this to the Recycle Bin?", name: asked.name.clone(), place: asked.path.clone(), amount: amount(asked)
+            calm: "It stays in the Recycle Bin, and the space stays taken, until you empty the bin.", red, yes: "Move to Recycle Bin", go: .MoveNow
         })
     } else if s.leaving is .Some(leaving) {
         let steam = leaving.is_steam()
-        draw_question(mut v, leaving.what, Question {
-            ask: "Uninstall this?", calm: if steam { "Steam opens and asks once more." } else { "Its own uninstaller opens, and may ask more." }
+        draw_question(mut v, Question {
+            ask: "Uninstall this?", name: leaving.what.name.clone(), place: leaving.what.path.clone(), amount: amount(leaving.what)
+            calm: if steam { "Steam opens and asks once more." } else { "Its own uninstaller opens, and may ask more." }
             red: ["This cannot be undone.", "Saved games and settings may be deleted too."], yes: if steam { "Uninstall with Steam" } else { "Start its uninstaller" }, go: .UninstallNow
+        })
+    } else if s.emptying is .Some(emptying) {
+        let Bin { items, size } = emptying.bin
+        draw_question(mut v, Question {
+            ask: "Empty the Recycle Bin?", name: "Everything in it", place: "On all drives", amount: "${show_size(size)} in ${show_count(items)} ${if items == 1 { "item" } else { "items" }}"
+            calm: "That includes what you put there yourself and from other apps."
+            red: ["This cannot be undone.", "Everything in the bin is deleted for good."], yes: "Empty Recycle Bin", go: .EmptyNow
         })
     }
 }
 
-priv fn draw_question(mut v: ui.View<Msg>, asked: Asked, q: Question) {
-    let lines = in_lines(asked.path, ((PANEL_W - SIDE * 2.0 - 24.0) / (PATH_SIZE * MONO_LETTER)).to_u64())
+priv fn draw_question(mut v: ui.View<Msg>, q: Question) {
+    let lines = in_lines(q.place, ((PANEL_W - SIDE * 2.0 - 24.0) / (PATH_SIZE * MONO_LETTER)).to_u64())
     let veil = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x000000, 0.72)) })
     v.stack("confirm", ui.Box { style: veil, ..ui.Box.fill() }) { mut v =>
         // Enter cancels too, even with the other button in focus: nothing moves by a key held too long.
@@ -71,12 +91,12 @@ priv fn draw_question(mut v: ui.View<Msg>, asked: Asked, q: Question) {
                 draw_stripes(mut v, "stripes_top")
                 v.col("text", ui.Box { h: .Hug, pad: ui.Insets { left: SIDE, right: SIDE, top: 20.0, bottom: 18.0 } }) { mut v =>
                     v.text_box("ask", q.ask, .Hug, .Fixed(30.0), words(mut v, 20.0, ui.FACE_BOLD, BONE_INK))
-                    v.text_box("name", ui.tokens.fit(asked.name, 56, .Middle), .Hug, .Fixed(24.0), words(mut v, 14.0, ui.FACE_MEDIUM, BONE_INK))
+                    v.text_box("name", ui.tokens.fit(q.name, 56, .Middle), .Hug, .Fixed(24.0), words(mut v, 14.0, ui.FACE_MEDIUM, BONE_INK))
                     v.col("path", ui.Box { h: .Hug, pad: ui.Insets.xy(12.0, 8.0), style: v.style(ui.Style { bg: .Some(rgb(0xdcd3c4)) }) }) { mut v =>
                         for i in 0..lines.len() { v.text_box("line$i", lines[i], .Hug, .Fixed(PATH_LINE), words(mut v, PATH_SIZE, ui.FACE_MONO, BONE_INK)) }
                     }
                     v.spacer("gap1", .Fixed(1.0), .Fixed(12.0))
-                    v.text_box("how_much", amount(asked), .Hug, .Fixed(22.0), words(mut v, 14.0, ui.FACE_MONO, BONE_INK))
+                    v.text_box("how_much", q.amount, .Hug, .Fixed(22.0), words(mut v, 14.0, ui.FACE_MONO, BONE_INK))
                     v.text_box("later", q.calm, .Hug, .Fixed(20.0), words(mut v, 12.5, ui.FACE_REGULAR, BONE_MUTED))
                     for i in 0..q.red.len() {
                         if i == 0 { v.spacer("gap2", .Fixed(1.0), .Fixed(8.0)) }

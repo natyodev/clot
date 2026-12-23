@@ -1,5 +1,5 @@
 /// The Recycle Bin of Windows, through the call File Explorer used for it. Windows shows its own
-/// progress, questions and errors. Nothing here can delete a file by itself.
+/// progress, questions and errors. Only `empty` deletes anything.
 namespace clot
 
 priv const DELETE: u64 = 3
@@ -9,6 +9,8 @@ priv const ALLOW_UNDO: u64 = 0x40
 priv const WARN_BEFORE_DELETING: u64 = 0x4000
 /// Windows takes no longer path than this here, its closing zero included.
 priv const LONGEST_PATH: u64 = 260
+/// Clot asked already, with the same numbers.
+priv const ASK_NO_MORE: u32 = 1
 /// The front of every path Windows works out, before the drive.
 priv const FINAL_FRONT: str = "\\\\?\\"
 
@@ -20,6 +22,8 @@ priv shareable extern service WinShell {
     priv fn file_operation(@ptr mut op: [u64]) -> i32 = "SHFileOperationW";
     @target(os = "windows")
     priv fn query_bin(@ptr root: [u16], @ptr mut info: [u64]) -> i32 = "SHQueryRecycleBinW";
+    @target(os = "windows")
+    priv fn empty_bin(window: u64, @ptr root: [u16], options: u32) -> i32 = "SHEmptyRecycleBinW";
     @target(os = "windows")
     priv fn active_window() -> u64 = "GetActiveWindow";
     @target(os = "windows")
@@ -77,14 +81,28 @@ pub layer WinTrash: Trash needs { WinSys, WinShell, std.sys.Env } {
             fail NotMoved { why: "Not Windows." }
         }
     }
+
+    fn in_bin() -> Bin fails { NotEmptied } {
+        // No drive stands for all of them.
+        if ask_bin("") is .Some(bin) { bin } else { fail NotEmptied { why: "Windows does not say what is in it." } }
+    }
+
+    fn empty() fails { NotEmptied } {
+        if std.os.target() is .Windows {
+            let code = WinShell.empty_bin(WinShell.active_window(), std.sys.utf8_to_utf16_nul("").view_of(), ASK_NO_MORE)
+            if code != 0 { fail NotEmptied { why: "Windows could not empty it (error $code)." } }
+        }
+    }
 }
 
 /// How many items are in the Recycle Bin of the drive `path` is on.
-priv fn bin_count(path: str) -> Option<u64> needs { WinShell } {
+priv fn bin_count(path: str) -> Option<u64> needs { WinShell } { if ask_bin(path[0..3]) is .Some(bin) { .Some(bin.items) } else { .None } }
+
+priv fn ask_bin(drive: str) -> Option<Bin> needs { WinShell } {
     if std.os.target() is .Windows {
         // A SHQUERYRBINFO: its own size, the bytes in the bin and the items in it.
         let info: Vec<u64> = [24, 0, 0]
-        if WinShell.query_bin(std.sys.utf8_to_utf16_nul(path[0..3]).view_of(), mut info.slice_mut(0, 3)) == 0 { return .Some(info[2]) }
+        if WinShell.query_bin(std.sys.utf8_to_utf16_nul(drive).view_of(), mut info.slice_mut(0, 3)) == 0 { return .Some(Bin { items: info[2], size: info[1] }) }
     }
     .None
 }

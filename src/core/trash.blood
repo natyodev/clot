@@ -1,5 +1,6 @@
-/// Moves one item to the Recycle Bin. This is the only way Clot changes anything on a drive.
-/// It never deletes: when the move fails, the item stays where it is and the error is shown.
+/// Moves one item to the Recycle Bin, and empties the bin. These are the only ways Clot changes
+/// anything on a drive. A move never deletes: when it fails, the item stays where it is and the
+/// error is shown. Emptying the bin is the one thing that cannot be undone, so it always asks.
 namespace clot
 
 /// Why an item was not moved.
@@ -12,6 +13,13 @@ pub enum Fate {
     NotInBin
 }
 
+/// Why the bin was not emptied.
+pub struct NotEmptied { pub why: str }
+
+/// What is in the bins of all drives together.
+@derive(Copy, Eq)
+pub struct Bin { pub items: u64 = 0, pub size: u64 = 0 }
+
 pub service Trash {
     /// Why this system can move nothing at `path` to a bin, or `.None` when it can.
     fn why_unable(path: str) -> Option<str>
@@ -21,6 +29,9 @@ pub service Trash {
     fn keep() -> Keep
     /// Hands `path` to the system's bin. Only `move_to_bin` calls this, after every check.
     fn move_in(path: str) -> Fate fails { NotMoved }
+    fn in_bin() -> Bin fails { NotEmptied }
+    /// Deletes everything in the bin for good. Only `empty_bin` calls this, after the person said yes.
+    fn empty() fails { NotEmptied }
 }
 
 /// Why the item at `path` must stay, or `.None`. `folder` is what the scan found there, and
@@ -48,10 +59,19 @@ pub fn move_to_bin(path: str, folder: bool, scanned: str) -> Fate needs { Trash,
     fate
 }
 
+/// Empties the bin, but only while it holds exactly what the person was `shown`.
+pub fn empty_bin(shown: Bin) needs { Trash } fails { NotEmptied } {
+    if Trash.in_bin()? != shown { fail NotEmptied { why: "What is in it changed in the meantime. Try again." } }
+    Trash.empty()?
+    if Trash.in_bin()?.items != 0 { fail NotEmptied { why: "Some of it is still there. Something may be using it." } }
+}
+
 /// For systems whose bin Clot cannot use yet.
 pub layer NoTrash: Trash {
     fn why_unable(_path: str) -> Option<str> { .Some("Not available on this system yet.") }
     fn real_path(_path: str) -> str fails { NotMoved } { fail NotMoved { why: "Not available on this system yet." } }
     fn keep() -> Keep { Keep {} }
     fn move_in(_path: str) -> Fate fails { NotMoved } { fail NotMoved { why: "Not available on this system yet." } }
+    fn in_bin() -> Bin fails { NotEmptied } { fail NotEmptied { why: "Not available on this system yet." } }
+    fn empty() fails { NotEmptied } { fail NotEmptied { why: "Not available on this system yet." } }
 }
