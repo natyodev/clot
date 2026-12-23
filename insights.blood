@@ -1,0 +1,17 @@
+/// Stand-in until the real insights land.
+namespace clot
+
+pub struct Hint { pub id: u32, pub reason: str }
+
+pub fn Tree.biggest_files(t: Tree, count: u64) -> Vec<u32> {
+    let out = [i.to_u32() for i in 0..t.nodes.len() if t.nodes[i].kind == .File]
+    out.sort_by { a, b => t.nodes[b.to_u64()].size.cmp(t.nodes[a.to_u64()].size) }
+    out.truncate(count)
+    out
+}
+
+pub fn Tree.rebuildable(t: Tree) -> Vec<Hint> {
+    let out = [Hint { id: i.to_u32(), reason: "Cache, made again when needed" } for i in 0..t.nodes.len() if t.nodes[i].kind == .Dir && t.nodes[i].name.contains("ache")]
+    out.sort_by { a, b => t.nodes[b.id.to_u64()].size.cmp(t.nodes[a.id.to_u64()].size) }
+    out
+}
