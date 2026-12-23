@@ -1,12 +1,13 @@
-/// Turns a folder into rectangles whose areas match its sizes, up to three folders deep.
+/// Turns a folder into rectangles whose areas match its sizes, going into folders for as long as
+/// their tiles have room.
 namespace clot
 
 /// Nothing thinner than this, in points, is drawn.
 priv const THINNEST: f32 = 3.0
-priv const DEEPEST: u64 = 2
-/// Room for a folder's name above its contents, and the frame around them.
-pub const HEADER: f32 = 20.0
-priv const FRAME: f32 = 3.0
+/// A folder this wide and high shows what is in it.
+priv const ROOMY: f32 = 11.0
+/// The frame around what is in a folder.
+priv const FRAME: f32 = 1.5
 
 @derive(Copy)
 pub struct Tile {
@@ -17,14 +18,13 @@ pub struct Tile {
     pub open: bool
 }
 
-/// Splits `area` between `sizes`, which come biggest first, keeping each piece close to a
-/// square. Stops at the first piece too thin to see, so the answer can be shorter than `sizes`.
-pub fn squarify(sizes: Vec<u64>, area: ui.Rect) -> Vec<ui.Rect> {
+/// Splits `area` between `sizes`, which come biggest first and are part of `total`, keeping each
+/// piece close to a square. Stops at the first piece too thin to see, so the answer can be
+/// shorter than `sizes`.
+pub fn squarify(sizes: Vec<u64>, total: u64, area: ui.Rect) -> Vec<ui.Rect> {
     let out: Vec<ui.Rect> = []
-    let total: f64 = 0.0
-    for s in sizes { total += s.to_f64() }
-    if total <= 0.0 || area.w <= 0.0 || area.h <= 0.0 { return out }
-    let per_byte = area.w.to_f64() * area.h.to_f64() / total
+    if total == 0 || area.w <= 0.0 || area.h <= 0.0 { return out }
+    let per_byte = area.w.to_f64() * area.h.to_f64() / total.to_f64()
     let free = area
     let i: u64 = 0
     while i < sizes.len() && sizes[i] > 0 {
@@ -86,12 +86,37 @@ priv fn add_level(t: Tree, folder: u32, area: ui.Rect, depth: u64, mut out: Vec<
     }
 }
 
+/// At most `most` of `all`, still in order. Small folders close and slivers go until it fits;
+/// what is left stays exactly where it was, so pointing at the map still finds every item.
+pub fn fewest_tiles(all: Vec<Tile>, most: u64) -> Vec<Tile> {
+    if all.len() <= most { return all.clone() }
+    let least: f32 = 200.0
+    loop {
+        let out: Vec<Tile> = []
+        let closed: Option<u64> = .None
+        for tile in all {
+            if closed is .Some(depth) && tile.depth > depth { continue }
+            closed = .None
+            let covers = tile.at.w * tile.at.h
+            if tile.open && covers < least {
+                closed = .Some(tile.depth)
+                out.push(Tile { open: false, ..tile })
+            } else if covers >= least / 16.0 {
+                out.push(tile)
+            }
+        }
+        if out.len() <= most { return out }
+        least *= 1.5
+    }
+}
+
 /// The tile under a point: the deepest one that is drawn there.
 pub fn tile_at(t: Tree, folder: u32, area: ui.Rect, x: f32, y: f32) -> Option<Tile> {
     let found: Option<Tile> = .None
     let into = folder
     let space = area
-    for depth in 0..=DEEPEST {
+    let depth: u64 = 0
+    loop {
         let hit: Option<Tile> = .None
         for tile in level(t, into, space, depth) {
             if tile.at.contains(x, y) { hit = .Some(tile) }
@@ -101,6 +126,7 @@ pub fn tile_at(t: Tree, folder: u32, area: ui.Rect, x: f32, y: f32) -> Option<Ti
         if !tile.open { break }
         into = tile.id
         space = inside(tile.at)
+        depth += 1
     }
     found
 }
@@ -126,18 +152,59 @@ pub fn tile_of(t: Tree, folder: u32, area: ui.Rect, id: u32) -> Option<Tile> {
 }
 
 priv fn level(t: Tree, folder: u32, area: ui.Rect, depth: u64) -> Vec<Tile> {
-    let kids = t.children(folder)
-    let places = squarify([t.nodes[k.to_u64()].size for k in kids], area)
+    let total = t.nodes[folder.to_u64()].size
+    let kids = visible_children(t, folder, area)
+    let places = squarify([t.nodes[k.to_u64()].size for k in kids], total, area)
     let out: Vec<Tile> = []
     for i in 0..places.len() {
         let at = places[i]
         if at.w < THINNEST || at.h < THINNEST { continue }
-        let open = depth < DEEPEST && t.nodes[kids[i].to_u64()].kind == .Dir && at.w >= 56.0 && at.h >= 48.0
+        let open = t.nodes[kids[i].to_u64()].kind == .Dir && at.w >= ROOMY && at.h >= ROOMY
         out.push(Tile { id: kids[i], at, depth, open })
     }
     out
 }
 
+/// What is directly inside `folder` and big enough to be seen in `area`, biggest first. Leaving
+/// the rest out before sorting is what keeps folders with very many items fast.
+priv fn visible_children(t: Tree, folder: u32, area: ui.Rect) -> Vec<u32> {
+    let room = area.w.to_f64() * area.h.to_f64()
+    if room <= 0.0 { return [] }
+    let least = t.nodes[folder.to_u64()].size.to_f64() * (THINNEST * THINNEST).to_f64() / room
+    let out: Vec<u32> = []
+    let at = t.nodes[folder.to_u64()].first_child
+    while at != NONE {
+        if t.nodes[at.to_u64()].size.to_f64() >= least { out.push(at) }
+        at = t.nodes[at.to_u64()].next
+    }
+    sort_biggest_first(t, mut out)
+    out
+}
+
+/// Room for a folder's name above its contents. Small folders go without.
+pub fn header(at: ui.Rect) -> f32 { if at.w >= 52.0 && at.h >= 36.0 { 16.0 } else { FRAME } }
+
 priv fn inside(at: ui.Rect) -> ui.Rect {
-    ui.Rect.new(at.x + FRAME, at.y + HEADER, at.w - FRAME * 2.0, at.h - HEADER - FRAME)
+    let top = header(at)
+    ui.Rect.new(at.x + FRAME, at.y + top, at.w - FRAME * 2.0, at.h - top - FRAME)
+}
+
+/// The type of file that most likely fills a folder, found by always going into the biggest item.
+/// `.None` when that ends at small files of all types.
+pub fn Tree.main_type(t: Tree, folder: u32) -> Option<FileType> {
+    let into = folder
+    loop {
+        let biggest = NONE
+        let at = t.nodes[into.to_u64()].first_child
+        while at != NONE {
+            if biggest == NONE || t.nodes[at.to_u64()].size > t.nodes[biggest.to_u64()].size { biggest = at }
+            at = t.nodes[at.to_u64()].next
+        }
+        if biggest == NONE { return .None }
+        match t.nodes[biggest.to_u64()].kind {
+            .Dir => into = biggest
+            .File => return .Some(file_type(t.nodes[biggest.to_u64()].name))
+            .SmallFiles => return .None
+        }
+    }
 }

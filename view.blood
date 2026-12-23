@@ -233,7 +233,7 @@ priv fn paint_tip(s: State, area: ui.Rect, id: u32, mut v: ui.View<Msg>) {
     let w = text.str_width().to_f32() * 12.0 * LETTER + 22.0
     let right_most = area.w - w
     let x = if tile.at.x < right_most { tile.at.x } else { right_most }
-    let y = if tile.at.y >= 30.0 { tile.at.y - 28.0 } else if tile.at.bottom() + 28.0 < area.h { tile.at.bottom() + 4.0 } else { tile.at.y + HEADER + 4.0 }
+    let y = if tile.at.y >= 30.0 { tile.at.y - 28.0 } else if tile.at.bottom() + 28.0 < area.h { tile.at.bottom() + 4.0 } else { tile.at.y + 20.0 }
     let at = ui.Rect.new(if x < 0.0 { 0.0 } else { x }, y, w, 24.0)
     let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.from_rgb(0x09090b, 1.0), radius: 5.0, border_w: 1.0, border_color: ui.Color.from_rgb(0x52525b, 1.0) })
     let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(at.x + 9.0, at.y + 4.0, at.w - 10.0, 16.0), color: t.text, font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
