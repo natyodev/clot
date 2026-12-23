@@ -355,6 +355,8 @@ priv fn read_table(mut s: State, move f: FastScan) needs { Folders, Volume, std.
         .Done => if f.finish() is .Some(done) {
             s.scan = move done
             s.scanning = false
+            // The open menu was about an item of the tree that just went away.
+            s.item_menu = .None
             sum_up(mut s)
         }
         .Failed => f.close()
