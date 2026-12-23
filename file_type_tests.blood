@@ -1,0 +1,15 @@
+namespace clot
+
+test "the last ending decides, whatever its case" {
+    assert file_type("Holiday.MP4") == .Video
+    assert file_type("photo.old.jpeg") == .Image
+    assert file_type("backup.tar.gz") == .Archive
+    assert file_type("main.blood") == .Code
+    assert file_type("setup.exe") == .Program
+}
+
+test "no ending, or one nobody knows, is other" {
+    assert file_type("LICENSE") == .Other
+    assert file_type("notes.") == .Other
+    assert file_type("data.qzx") == .Other
+}

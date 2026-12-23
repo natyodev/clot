@@ -1,0 +1,30 @@
+/// Sorts files into the few types the map gives a color, by the end of their name.
+namespace clot
+
+@derive(Copy, Eq, Show)
+pub enum FileType { Video, Image, Archive, Code, Program, Other }
+
+pub const FILE_TYPES: [FileType; 6] = [.Video, .Image, .Archive, .Code, .Program, .Other]
+
+pub fn file_type(name: str) -> FileType {
+    let ending = try { std.text.rsplit_once(name, ".")?.after } catch { NotFound {} => return .Other }
+    match std.text.ascii_lower_str(ending) {
+        "mp4" | "mkv" | "mov" | "avi" | "webm" | "wmv" | "m4v" | "flv" | "mpg" | "mpeg" | "ts" => .Video
+        "jpg" | "jpeg" | "png" | "gif" | "webp" | "heic" | "bmp" | "tif" | "tiff" | "psd" | "raw" | "cr2" | "nef" | "arw" | "dng" | "svg" | "ico" | "exr" | "tga" | "dds" => .Image
+        "zip" | "7z" | "rar" | "gz" | "tar" | "xz" | "zst" | "bz2" | "tgz" | "cab" | "iso" | "jar" | "nupkg" | "whl" | "pak" | "vhdx" | "vhd" | "vmdk" | "wim" => .Archive
+        "blood" | "c" | "h" | "cpp" | "hpp" | "cc" | "rs" | "go" | "py" | "js" | "mjs" | "tsx" | "jsx" | "java" | "cs" | "rb" | "php" | "swift" | "kt" | "lua" | "sql" | "html" | "css" | "json" | "xml" | "yaml" | "yml" | "toml" | "md" | "ipynb" => .Code
+        "exe" | "dll" | "msi" | "sys" | "so" | "dylib" | "lib" | "a" | "o" | "obj" | "pdb" | "app" | "msix" | "node" | "pyd" | "rlib" => .Program
+        _ => .Other
+    }
+}
+
+pub fn FileType.label(t: FileType) -> str {
+    match t {
+        .Video => "Video"
+        .Image => "Images"
+        .Archive => "Archives"
+        .Code => "Code"
+        .Program => "Programs"
+        .Other => "Other"
+    }
+}
