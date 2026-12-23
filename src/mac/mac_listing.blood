@@ -1,0 +1,199 @@
+/// Mac folder listing through `getattrlistbulk`: one call answers the names, kinds, sizes and
+/// numbers of many items, so no file is ever opened.
+namespace clot
+
+priv const O_NONBLOCK: i32 = 0x4
+/// Fails on a link instead of following it.
+priv const O_NOFOLLOW: i32 = 0x100
+priv const O_DIRECTORY: i32 = 0x10_0000
+priv const O_CLOEXEC: i32 = 0x100_0000
+
+/// What to ask about every item: which of these it answers, its name, drive, kind, flags and number.
+priv const RETURNED: u32 = 0x8000_0000
+priv const NAME: u32 = 0x1
+priv const DEVICE: u32 = 0x2
+priv const KIND: u32 = 0x8
+priv const FLAGS: u32 = 0x4_0000
+priv const FILE_ID: u32 = 0x0200_0000
+priv const PROBLEM: u32 = 0x2000_0000
+/// Of folders: whether something is mounted there. Of files: how many names it has, and the
+/// space it takes up on the drive, which for sparse files is far less than what it claims.
+priv const MOUNT_STATUS: u32 = 0x4
+priv const LINK_COUNT: u32 = 0x1
+priv const ALLOC_SIZE: u32 = 0x4
+
+priv const KIND_FILE: u32 = 1
+priv const KIND_DIR: u32 = 2
+priv const KIND_LINK: u32 = 5
+priv const IS_MOUNT: u32 = 0x1
+/// Only in iCloud. Listing such a folder would download it.
+priv const DATALESS: u32 = 0x4000_0000
+
+/// The length of a record, then the five words that say what it answers.
+priv const RECORD_HEAD: u64 = 24
+/// Most folders are small, and every folder pays for clearing this.
+priv const MAC_BUFFER: u64 = 16_384
+
+/// Offsets inside a `struct statfs`.
+priv const STATFS: u64 = 2168
+priv const AT_BLOCK_SIZE: u64 = 0
+priv const AT_BLOCKS: u64 = 8
+priv const AT_FREE_BLOCKS: u64 = 24
+priv const AT_MOUNT_FLAGS: u64 = 64
+priv const AT_MOUNT_PATH: u64 = 88
+priv const MOUNT_PATH: u64 = 1024
+priv const MOUNT_LOCAL: u32 = 0x1000
+priv const MOUNT_HIDDEN: u32 = 0x10_0000
+/// Answer from memory instead of asking every drive, some of which may be asleep.
+priv const NO_WAIT: i32 = 2
+priv const MOST_MOUNTS: u64 = 64
+
+priv shareable extern service MacSys {
+    @target(os = "macos")
+    priv fn list_bulk(fd: i32, @ptr mut ask: [u32], @ptr mut into: [u8], size: u64, how: u64) -> i32 fails { std.os.Errno } = "getattrlistbulk";
+    @target(os = "macos")
+    priv fn drive_of(@ptr path: [u8], @ptr mut into: [u8]) -> i32 = "statfs";
+    @target(os = "macos")
+    priv fn close(fd: i32) -> i32 = "close";
+    @target(os = "macos")
+    priv fn mounts(@ptr mut into: [u8], size: i32, how: i32) -> i32 = "getfsstat";
+}
+
+pub layer MacFolders: Folders needs { MacSys, std.os.Libc } {
+    fn list(path: str) -> Listing fails { std.sys.IoError } {
+        if std.os.target() is .MacOs {
+            try {
+                let fd = std.os.Libc.open(path, O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0)?
+                defer { let _ = MacSys.close(fd) }
+                // A `struct attrlist`: five groups to ask for, in its last five words.
+                let ask: [u32; 6] = [5, RETURNED | NAME | DEVICE | KIND | FLAGS | FILE_ID | PROBLEM, 0, MOUNT_STATUS, LINK_COUNT | ALLOC_SIZE, 0]
+                let buf: Vec<u8> = [0u8 for _ in 0..MAC_BUFFER]
+                let out = Listing { items: [] }
+                loop {
+                    let count = MacSys.list_bulk(fd, mut ask, mut buf.slice_mut(0, MAC_BUFFER), MAC_BUFFER, 0)?
+                    if count == 0 { break }
+                    read_bulk(buf.view_of(), count.to_u64(), mut out)
+                }
+                out
+            } catch {
+                std.os.Errno { code } => fail std.sys.io_of(code, path)
+            }
+        } else {
+            fail std.sys.io(.Invalid, path)
+        }
+    }
+
+    fn drive(path: str) -> Drive {
+        let d = Drive {}
+        if std.os.target() is .MacOs {
+            let buf: Vec<u8> = [0u8 for _ in 0..STATFS]
+            if MacSys.drive_of(zero_ended(path).view_of(), mut buf.slice_mut(0, STATFS)) == 0 {
+                let block = std.bytes.load_u32_le(buf.view_of(), AT_BLOCK_SIZE).to_u64()
+                d.total = std.bytes.load_u64_le(buf.view_of(), AT_BLOCKS) * block
+                d.free = std.bytes.load_u64_le(buf.view_of(), AT_FREE_BLOCKS) * block
+                d.has_ids = true
+            }
+        }
+        d
+    }
+
+    fn drives() -> Vec<str> { mac_drives() }
+
+    /// More threads only wait for each other inside macOS, and take longer than these.
+    fn at_once() -> u64 { 4 }
+}
+
+/// The main drive, and every other one that is on the desktop.
+priv fn mac_drives() -> Vec<str> needs { MacSys } {
+    let out: Vec<str> = ["/"]
+    if std.os.target() is .MacOs {
+        let buf: Vec<u8> = [0u8 for _ in 0..STATFS * MOST_MOUNTS]
+        let count = MacSys.mounts(mut buf.slice_mut(0, STATFS * MOST_MOUNTS), (STATFS * MOST_MOUNTS).to_i32(), NO_WAIT)
+        for i in 0..std.num.max<i32>(count, 0).to_u64() {
+            let one: view [u8] = buf.view_of()[i * STATFS..(i + 1) * STATFS]
+            if shown_mount(one) is .Some(path) { out.push(path) }
+        }
+    }
+    out
+}
+
+/// Where a mounted drive is, or `.None` for the main one, network drives, and the system's own.
+priv fn shown_mount(one: [u8]) -> Option<str> {
+    let flags = std.bytes.load_u32_le(one, AT_MOUNT_FLAGS)
+    if flags & MOUNT_LOCAL == 0 || flags & MOUNT_HIDDEN != 0 { return .None }
+    let path = text_until_zero(one[AT_MOUNT_PATH..AT_MOUNT_PATH + MOUNT_PATH]) ?? ""
+    if path.starts_with("/Volumes/") { .Some(path) } else { .None }
+}
+
+/// `path` as C reads it.
+priv fn zero_ended(path: str) -> Vec<u8> {
+    let out: Vec<u8> = [b for b in std.bytes.of_str(path)]
+    out.push(0)
+    out
+}
+
+priv fn text_until_zero(bytes: [u8]) -> Option<str> {
+    let end: u64 = 0
+    while end < bytes.len && bytes[end] != 0 { end += 1 }
+    try { .Some(std.text.from_utf8_slice(bytes[0..end])?) } catch { std.Malformed { .. } => .None }
+}
+
+/// Adds the `count` records in `buf` to `out`.
+priv fn read_bulk(buf: [u8], count: u64, mut out: Listing) {
+    let at: u64 = 0
+    for _ in 0..count {
+        if at + RECORD_HEAD > buf.len { break }
+        let len = std.bytes.load_u32_le(buf, at).to_u64()
+        if len < RECORD_HEAD || at + len > buf.len {
+            out.unreadable += 1
+            break
+        }
+        if read_item(buf[at..at + len]) is .Some(item) { out.items.push(move item) } else { out.unreadable += 1 }
+        at += len
+    }
+}
+
+/// One record. Only what it says it answers is in it, one after the other.
+priv fn read_item(r: [u8]) -> Option<Item> {
+    let common = std.bytes.load_u32_le(r, 4)
+    let of_dir = std.bytes.load_u32_le(r, 12)
+    let of_file = std.bytes.load_u32_le(r, 16)
+    let need = NAME | KIND
+    if common & PROBLEM != 0 || common & need != need { return .None }
+    let at = RECORD_HEAD
+    // Where the name is, counted from this very place, and its length with the zero at its end.
+    if at + 8 > r.len { return .None }
+    let from = at + std.bytes.load_u32_le(r, at).to_u64()
+    let long = std.bytes.load_u32_le(r, at + 4).to_u64()
+    if from + long > r.len { return .None }
+    let name = text_until_zero(r[from..from + long]) ?? { return .None }
+    at += 8
+    let (device, kind, flags, number, mounted, names, size) = (0u32, 0u32, 0u32, 0u64, 0u32, 1u32, 0u64)
+    let words = [(common & DEVICE, 4u64), (common & KIND, 4u64), (common & FLAGS, 4u64), (common & FILE_ID, 8u64), (of_dir & MOUNT_STATUS, 4u64), (of_file & LINK_COUNT, 4u64), (of_file & ALLOC_SIZE, 8u64)]
+    for i in 0..words.len {
+        let (there, wide) = words[i]
+        if there == 0 { continue }
+        if at + wide > r.len { return .None }
+        match i {
+            0 => device = std.bytes.load_u32_le(r, at)
+            1 => kind = std.bytes.load_u32_le(r, at)
+            2 => flags = std.bytes.load_u32_le(r, at)
+            3 => number = std.bytes.load_u64_le(r, at)
+            4 => mounted = std.bytes.load_u32_le(r, at)
+            5 => names = std.bytes.load_u32_le(r, at)
+            _ => size = std.bytes.load_u64_le(r, at)
+        }
+        at += wide
+    }
+    match kind {
+        KIND_FILE => .Some(Item { name, kind: .File, size: .Some(size), id: if names > 1 { number ^ (device.to_u64() << 48) } else { 0 } })
+        KIND_DIR => if flags & DATALESS != 0 {
+            .Some(Item { name, kind: .Other, size: .Some(0) })
+        } else {
+            // With something mounted there, the scan has to ask which drive that is.
+            .Some(Item { name, kind: .Dir, size: if mounted & IS_MOUNT != 0 { .None } else { .Some(0) } })
+        }
+        KIND_LINK => .Some(Item { name, kind: .Symlink, size: .Some(0) })
+        _ => .Some(Item { name, kind: .Other, size: .Some(0) })
+    }
+}

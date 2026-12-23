@@ -206,9 +206,27 @@ test "progress is only known for a whole drive" {
 }
 
 test "both halves of a Mac's main disk are read, and each folder once" {
-    assert belongs("/Users", 2, 1, 2) && belongs("/System", 1, 1, 2)
-    assert !belongs("/System/Volumes/Data", 2, 1, 2)
-    assert !belongs("/Volumes/Backup", 3, 1, 2)
-    // Anywhere else there is only one half.
-    assert belongs("/home", 1, 1, 1) && !belongs("/mnt/c", 2, 1, 1)
+    assert belongs("/Users", 1, 1, MAC_DATA) && belongs("/System", 1, 1, MAC_DATA)
+    assert !belongs("/System/Volumes/Data", 1, 1, MAC_DATA)
+    assert !belongs("/Volumes/Backup", 3, 1, MAC_DATA)
+    // Scanned on its own, that half counts.
+    assert belongs("/System/Volumes/Data", 1, 1, "") && !belongs("/mnt/c", 2, 1, "")
+}
+
+/// Reads with three threads at most.
+priv layer FewAtOnce: Folders needs { Folders } {
+    fn at_once() -> u64 { 3 }
+    ..
+}
+
+test "a limit on threads changes nothing about the result" {
+    provide { std.sys.MemFs, PlainFolders, std.tasks.Tasks.Deterministic } {
+        sample()?
+        let all = scan_all("/drive", 3)?
+        provide { FewAtOnce } {
+            let few = scan_all("/drive", 3)?
+            assert few.tree.nodes[0].size == all.tree.nodes[0].size
+            assert few.tree.nodes.len() == all.tree.nodes.len()
+        }
+    }
 }

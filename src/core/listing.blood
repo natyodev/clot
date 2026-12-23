@@ -33,6 +33,8 @@ pub shareable service Folders {
     fn drive(path: str) -> Drive
     /// The top folder of every drive in this computer, network drives left out.
     fn drives() -> Vec<str>
+    /// How many folders are worth reading at the same time. 0 means as many as the computer can.
+    fn at_once() -> u64 { 0 }
 }
 
 pub layer PlainFolders: Folders needs { std.sys.Fs } {

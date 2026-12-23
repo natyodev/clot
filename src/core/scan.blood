@@ -20,8 +20,8 @@ pub struct Scan {
     /// Extra names of files that were already counted.
     pub repeats: u64 = 0
     priv device: u64 = 0
-    /// The second half of a Mac's main disk, which counts as the same drive. Otherwise `device`.
-    priv twin: u64 = 0
+    /// A folder that shows others of this scan once more, or nothing when there is none.
+    priv double: str = ""
     priv todo: Vec<Job> = []
     priv seen: Set<u64> = Set.new<u64>()
 }
@@ -51,18 +51,15 @@ pub fn Scan.start(folder: str) -> Scan needs { Folders, std.sys.Fs } fails { std
     let st = std.sys.Fs.stat(root)?
     if st.kind != .Dir { fail std.sys.io(.NotDir, root) }
     Scan {
-        tree: Tree.new(root), drive: Folders.drive(root), device: st.dev, twin: if root == "/" { mac_data() ?? st.dev } else { st.dev },
+        tree: Tree.new(root), drive: Folders.drive(root), device: st.dev, double: if root == "/" { MAC_DATA } else { "" },
         todo: [Job { node: ROOT, path: root, real_path: "" }]
     }
 }
 
 /// A Mac keeps what people change on a second volume, and shows its folders, such as `/Users`,
-/// in `/` as well. They have to be read there, and not once more under this path.
+/// in `/` as well. They have to be read there, and not once more under this path. Both volumes
+/// say they are the same drive, so only the path tells.
 priv const MAC_DATA: str = "/System/Volumes/Data"
-
-priv fn mac_data() -> Option<u64> needs { std.sys.Fs } {
-    try { .Some(std.sys.Fs.stat(MAC_DATA)?.dev) } catch { std.sys.IoError { .. } => .None }
-}
 
 /// `folder` before anything in it has been read.
 pub fn Scan.unread(folder: str, drive: Drive) -> Scan { Scan { tree: Tree.new(folder), drive } }
@@ -85,14 +82,33 @@ pub fn Scan.step(mut s: Scan, batch: u64) -> bool needs { Folders, std.sys.Fs, s
         jobs.push(move job)
     }
     if jobs.len() == 0 { return false }
-    let (device, twin) = (s.device, s.twin)
+    let (device, double) = (s.device, s.double.clone())
     let has_ids = s.drive.has_ids
-    let found = std.tasks.par_map_dynamic(jobs.view_of(), 1, |job: Job| -> Found { read_folder(job, device, twin, has_ids) })
-    for i in 0..jobs.len() { add_found(mut s, jobs[i], found[i]) }
+    let most = Folders.at_once()
+    if most == 0 {
+        let found = std.tasks.par_map_dynamic(jobs.view_of(), 1, |job: Job| -> Found { read_folder(job, device, double, has_ids) })
+        for i in 0..jobs.len() { add_found(mut s, jobs[i], found[i]) }
+    } else {
+        let next = std.sync.Atomic.new<u64>(0)
+        let all = jobs.view_of()
+        let shares = std.tasks.run_workers(std.num.min<u64>(most, jobs.len()), |_w| read_share(all, next, device, double, has_ids))
+        for share in shares { for (i, found) in share { add_found(mut s, jobs[i], found) } }
+    }
     s.todo.len() > 0
 }
 
-priv fn read_folder(job: Job, device: u64, twin: u64, has_ids: bool) -> Found needs { Folders, std.sys.Fs } {
+/// One thread's share: takes the next folder until none is left.
+priv fn read_share(all: [Job], next: std.sync.Atomic<u64>, device: u64, double: str, has_ids: bool) -> Vec<(u64, Found)> needs { Folders, std.sys.Fs } {
+    let out: Vec<(u64, Found)> = []
+    while true {
+        let i = next.fetch_add(1, .Relaxed)
+        if i >= all.len { break }
+        out.push((i, read_folder(all[i], device, double, has_ids)))
+    }
+    out
+}
+
+priv fn read_folder(job: Job, device: u64, double: str, has_ids: bool) -> Found needs { Folders, std.sys.Fs } {
     let out = Found {}
     let listing = try { Folders.list(job.path)? } catch {
         std.sys.IoError { .. } => {
@@ -109,14 +125,14 @@ priv fn read_folder(job: Job, device: u64, twin: u64, has_ids: bool) -> Found ne
     for item in listing.items {
         match item.size {
             .Some(size) => sort_item(mut out, item, item.kind, size, if has_ids { item.id } else { 0 })
-            .None => ask_then_sort(mut out, job.path, item, device, twin)
+            .None => ask_then_sort(mut out, job.path, item, device, double)
         }
     }
     out
 }
 
 /// For listings that give no sizes: asks for this one item, and which drive it is on.
-priv fn ask_then_sort(mut out: Found, folder: str, item: Item, device: u64, twin: u64) needs { std.sys.Fs } {
+priv fn ask_then_sort(mut out: Found, folder: str, item: Item, device: u64, double: str) needs { std.sys.Fs } {
     let path = std.path.join(folder, item.name)
     let st = try { std.sys.Fs.stat(path)? } catch {
         std.sys.IoError { .. } => {
@@ -124,7 +140,7 @@ priv fn ask_then_sort(mut out: Found, folder: str, item: Item, device: u64, twin
             return
         }
     }
-    if st.kind == .Dir && !belongs(path, st.dev, device, twin) {
+    if st.kind == .Dir && !belongs(path, st.dev, device, double) {
         out.other_drives += 1
     } else {
         sort_item(mut out, item, st.kind, st.len, 0)
@@ -132,10 +148,7 @@ priv fn ask_then_sort(mut out: Found, folder: str, item: Item, device: u64, twin
 }
 
 /// Whether a folder is on the drive that is scanned, and not a second view of its folders.
-priv fn belongs(path: str, dev: u64, device: u64, twin: u64) -> bool {
-    if device != twin && path == MAC_DATA { return false }
-    dev == device || dev == twin
-}
+priv fn belongs(path: str, dev: u64, device: u64, double: str) -> bool { path != double && dev == device }
 
 priv fn sort_item(mut out: Found, item: Item, kind: std.sys.FileKind, size: u64, id: u64) {
     match kind {
