@@ -143,6 +143,21 @@ pub fn Tree.path(t: Tree, id: u32) -> str {
     path
 }
 
+/// The folder at `path`, ignoring case, or `.None` when the scan found none there.
+pub fn Tree.find_folder(t: Tree, path: str) -> Option<u32> {
+    let (root, want) = (parts_of(t.nodes[0].name), parts_of(path))
+    if path == "" || want.len() < root.len() { return .None }
+    for i in 0..root.len() { if root[i] != want[i] { return .None } }
+    let folder = ROOT
+    for i in root.len()..want.len() {
+        let at = t.nodes[folder.to_u64()].first_child
+        while at != NONE && !(t.nodes[at.to_u64()].kind == .Dir && std.text.eq_ignore_ascii_case(t.nodes[at.to_u64()].name, want[i])) { at = t.nodes[at.to_u64()].next }
+        if at == NONE { return .None }
+        folder = at
+    }
+    .Some(folder)
+}
+
 /// What is directly inside `id`, biggest first.
 pub fn Tree.children(t: Tree, id: u32) -> Vec<u32> {
     let out: Vec<u32> = []

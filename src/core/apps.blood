@@ -48,6 +48,30 @@ pub fn Tree.biggest_apps(t: Tree, count: u64) -> Vec<u32> {
     out
 }
 
+/// The folder of one app, game or thing of someone's own.
+@derive(Copy, Eq)
+pub struct AppFolder {
+    pub id: u32
+    /// Whether it is where programs are kept, and not a folder that several share.
+    pub program: bool
+}
+
+/// The app folder the item `id` is, or is in.
+pub fn Tree.app_around(t: Tree, id: u32) -> Option<AppFolder> {
+    let shelf = place_of_root(t)
+    let chain = t.chain(id)
+    for i in 1..chain.len() {
+        if t.nodes[chain[i].to_u64()].kind != .Dir { return .None }
+        let place = folder_place(t, shelf, chain[i])
+        if place == .Item {
+            let shared = lower_name(t, chain[i]) is "common files" | "temp" | "package cache"
+            return .Some(AppFolder { id: chain[i], program: shelf is .Apps | .Games | .Plain && !shared })
+        }
+        shelf = place
+    }
+    .None
+}
+
 /// Where the scan started, told from its path.
 priv fn place_of_root(t: Tree) -> Place {
     if holds_games(t, ROOT) { return .Launcher }

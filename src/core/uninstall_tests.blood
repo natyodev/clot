@@ -1,0 +1,113 @@
+namespace clot
+
+/// Knows a few apps, and notes in a file which one it was asked to start.
+layer SomeApps: Uninstaller needs { std.sys.Fs } {
+    fn works() -> bool { true }
+    fn installed() -> Vec<Installed> {
+        [Installed { name: "Editor", id: "all:editor", folder: "/Program Files/Editor" }]
+    }
+    fn start(id: str) fails { NotStarted } { try { std.sys.write_text("/started", id)? } catch { std.sys.IoError { .. } => fail NotStarted { why: "No." } } }
+    fn start_here(_id: str) fails { NotStarted } { fail NotStarted { why: "No." } }
+    fn show_list() fails { NotStarted } { try { std.sys.write_text("/started", "the list")? } catch { std.sys.IoError { .. } => fail NotStarted { why: "No." } } }
+}
+
+priv fn app_at(folder: str, name: str) -> Installed { Installed { name: name.clone(), id: "all:$name", folder: folder.clone() } }
+
+/// What the menu of the folder `path` would offer: a name, `list` or nothing.
+priv fn offered(t: Tree, path: str, all: Vec<Installed>) -> str {
+    let .Some(id) = t.find_folder(path) else { return "no such folder" }
+    let .Some(app) = t.app_around(id) else { return "" }
+    match pick_app(t, id, app, all) {
+        .App(found) => found.name.clone()
+        .List => "list"
+        .Nothing => ""
+    }
+}
+
+priv fn small_drive() -> Tree {
+    let t = Tree.new("C:\\")
+    put_app(mut t, "Program Files\\Editor\\bin", "editor.exe", 90)
+    put_app(mut t, "Program Files\\Editor\\plugins\\Spell", "spell.dll", 9)
+    put_app(mut t, "Program Files\\Lone", "lone.exe", 20)
+    put_app(mut t, "Program Files\\Common Files\\Shared Thing", "thing.dll", 30)
+    put_app(mut t, "Users\\Me\\Documents\\Novel", "novel.txt", 40)
+    put_app(mut t, "Windows\\System32", "big.dll", 50)
+    t
+}
+
+test "the menu offers the app around an item, wherever in it the item is" {
+    let t = small_drive()
+    let all: Vec<Installed> = [app_at("c:\\program files\\editor\\", "Editor"), app_at("C:/Program Files/Lone/", "Lone")]
+    for path in ["C:\\Program Files\\Editor", "C:\\Program Files\\Editor\\bin", "C:\\Program Files\\Editor\\plugins\\Spell"] { assert offered(t, path, all) == "Editor" }
+    assert offered(t, "C:\\Program Files\\Lone", all) == "Lone"
+}
+
+test "nothing is offered for what is no app" {
+    let t = small_drive()
+    // Registered with a folder that many share, which must not make each thing in it that app.
+    let all: Vec<Installed> = [app_at("C:\\", "Drive"), app_at("C:\\Program Files", "Loose"), app_at("C:\\Windows\\System32", "Driver"), app_at("C:\\Users\\Me", "Home"), app_at("", "Nowhere"), app_at("D:\\Games", "Elsewhere")]
+    for path in ["C:\\Program Files", "C:\\Users\\Me\\Documents\\Novel", "C:\\Users\\Me", "C:\\Windows"] { assert offered(t, path, all) == "" }
+    assert offered(t, "C:\\Program Files\\Editor", all) == "list"
+}
+
+test "when several apps could be meant, only the list is offered" {
+    let t = small_drive()
+    let same: Vec<Installed> = [app_at("C:\\Program Files\\Editor", "Editor"), app_at("C:\\Program Files\\Editor", "Editor Tools")]
+    assert offered(t, "C:\\Program Files\\Editor", same) == "list"
+    // The same app twice is no doubt.
+    let twice: Vec<Installed> = [app_at("C:\\Program Files\\Editor", "Editor"), app_at("C:\\Program Files\\Editor", "Editor")]
+    assert offered(t, "C:\\Program Files\\Editor", twice) == "Editor"
+    let parts: Vec<Installed> = [app_at("C:\\Program Files\\Editor\\bin", "Editor"), app_at("C:\\Program Files\\Editor\\plugins\\Spell", "Spelling")]
+    assert offered(t, "C:\\Program Files\\Editor", parts) == "list"
+    assert offered(t, "C:\\Program Files\\Editor\\plugins\\Spell", parts) == "Spelling"
+}
+
+test "one app inside an app folder counts, but not in a folder that programs share" {
+    let t = small_drive()
+    assert offered(t, "C:\\Program Files\\Editor", [app_at("C:\\Program Files\\Editor\\bin", "Editor")]) == "Editor"
+    let thing: Vec<Installed> = [app_at("C:\\Program Files\\Common Files\\Shared Thing", "Thing")]
+    assert offered(t, "C:\\Program Files\\Common Files", thing) == ""
+    assert offered(t, "C:\\Program Files\\Common Files\\Shared Thing", thing) == "Thing"
+}
+
+test "Steam's own notes name the game of a folder" {
+    provide { std.sys.MemFs, SomeApps } {
+        let games = "/SteamLibrary/steamapps"
+        std.sys.Fs.make_dir_all("$games/common")?
+        std.sys.write_text("$games/appmanifest_570.acf", "\"AppState\"\n{\n\t\"appid\"\t\t\"570\"\n\t\"name\"\t\t\"Dota 2\"\n\t\"installdir\"\t\t\"dota 2 beta\"\n}\n")?
+        std.sys.write_text("$games/appmanifest_228980.acf", "\t\"name\"\t\t\"Shared\"\n\t\"installdir\"\t\t\"Steamworks Shared\"\n")?
+        std.sys.write_text("$games/appmanifest_1&calc.acf", "\t\"name\"\t\t\"Bad\"\n\t\"installdir\"\t\t\"Bad\"\n")?
+        let t = Tree.new("/")
+        for name in ["dota 2 beta", "Steamworks Shared", "Bad", "Old Game"] { put_app(mut t, "SteamLibrary\\steamapps\\common\\$name\\data", "pack.bin", 100) }
+        let .Some(dota) = t.find_folder("$games/common/dota 2 beta/data") else { assert false; return }
+        assert find_uninstaller(t, dota) is .App(game) && game.name == "Dota 2" && game.id == "steam:570" && game.folder == "$games/common/dota 2 beta"
+        for name in ["Steamworks Shared", "Bad", "Old Game"] {
+            let .Some(id) = t.find_folder("$games/common/$name") else { assert false; return }
+            assert find_uninstaller(t, id) is .Nothing
+        }
+        let nothing = provide { NoUninstaller } { find_uninstaller(t, dota) }
+        assert nothing is .Nothing
+    }
+}
+
+test "uninstall commands are read as they are registered" {
+    let cases = [
+        ("\"C:\\Apps\\A b\\unins000.exe\"", "C:\\Apps\\A b\\unins000.exe", "")
+        ("\"C:\\Apps\\A b\\setup.exe\" --uninstall  --user", "C:\\Apps\\A b\\setup.exe", "--uninstall  --user")
+        ("C:\\Program Files\\A b\\uninstall.exe", "C:\\Program Files\\A b\\uninstall.exe", "")
+        ("C:\\Program Files\\A.execs\\remove.EXE /all", "C:\\Program Files\\A.execs\\remove.EXE", "/all")
+        ("MsiExec.exe /I{12-34}", "msiexec.exe", "/X{12-34}")
+        ("MsiExec.exe /X{12-34}", "msiexec.exe", "/X{12-34}")
+        ("C:\\Windows\\System32\\msiexec.exe /x {12-34}", "msiexec.exe", "/x {12-34}")
+    ]
+    for (text, program, words) in cases { assert read_command(text) == .Some(Command { program: program.clone(), words: words.clone() }) }
+    for text in ["", "\"C:\\Apps\\a.exe", "uninstall.exe", "cmd /c del", "C:\\Apps\\remove.bat", "\"\\\\server\\share\\a.exe\"", "rundll32 a.dll,Go", "..\\a.exe"] { assert read_command(text) is .None }
+}
+
+test "an app without a folder is where its uninstaller or its icon is" {
+    assert installed_folder("\"C:\\Apps\\A\\\"", "", "") == "C:\\Apps\\A\\"
+    assert installed_folder(" ", "\"C:\\Apps\\A\\unins000.exe\" /x", "D:\\B\\b.exe") == "C:\\Apps\\A"
+    // A launcher that uninstalls its games is not where they are.
+    assert installed_folder("", "\"C:\\Launcher\\launcher.exe\" --uninstall=game", "\"C:\\Games\\Game\\game.exe\",0") == "C:\\Games\\Game"
+    assert installed_folder("", "MsiExec.exe /X{12}", "C:\\Apps\\A\\a.ico") == ""
+}

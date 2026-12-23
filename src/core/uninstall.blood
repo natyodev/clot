@@ -1,0 +1,205 @@
+/// Finds the app an item belongs to, and what can uninstall it. Clot never removes an app itself:
+/// it only starts the app's own uninstaller, which asks its own questions.
+namespace clot
+
+/// An app the system knows how to uninstall.
+pub struct Installed {
+    pub name: str
+    /// How `Uninstaller` finds it again: `steam:` and Steam's number, or where it is registered.
+    pub id: str
+    /// Where it is, or nothing when the system does not say.
+    pub folder: str = ""
+}
+
+/// What the menu of an item can offer.
+pub enum Offer {
+    Nothing
+    App(Installed)
+    /// It belongs to some app, but not surely to one. The system's own list has to do.
+    List
+}
+
+/// Why an uninstaller did not start.
+pub struct NotStarted { pub why: str }
+
+pub service Uninstaller {
+    /// Whether this system can uninstall anything.
+    fn works() -> bool
+    fn installed() -> Vec<Installed>
+    /// Starts the uninstaller of the app `id`, never with the rights of an administrator.
+    fn start(id: str) fails { NotStarted }
+    /// The same inside a copy of Clot that has no such rights any more.
+    fn start_here(id: str) fails { NotStarted }
+    /// Opens the system's own list of apps.
+    fn show_list() fails { NotStarted }
+}
+
+/// For systems where Clot cannot uninstall yet.
+pub layer NoUninstaller: Uninstaller {
+    fn works() -> bool { false }
+    fn installed() -> Vec<Installed> { [] }
+    fn start(_id: str) fails { NotStarted } { fail NotStarted { why: "Not available on this system yet." } }
+    fn start_here(_id: str) fails { NotStarted } { fail NotStarted { why: "Not available on this system yet." } }
+    fn show_list() fails { NotStarted } { fail NotStarted { why: "Not available on this system yet." } }
+}
+
+/// Part of Steam that every game shares. Steam does not uninstall it.
+priv const STEAM_SHARED: str = "228980"
+/// Far more than any of Steam's notes about a game takes.
+priv const LONGEST_NOTE: u64 = 65_536
+
+/// What can uninstall the app the item `id` is, or is in.
+pub fn find_uninstaller(t: Tree, id: u32) -> Offer needs { Uninstaller, std.sys.Fs } {
+    if !Uninstaller.works() { return .Nothing }
+    let .Some(app) = t.app_around(id) else { return .Nothing }
+    if t.steam_library(app.id) is .Some(library) {
+        // Not in Steam's notes means Steam cannot uninstall it: often what an old game left behind.
+        let .Some(game) = find_steam_game(t.path(library), t.nodes[app.id.to_u64()].name) else { return .Nothing }
+        game.folder = t.path(app.id)
+        return .App(move game)
+    }
+    pick_app(t, id, app, Uninstaller.installed())
+}
+
+/// The one app that is around the item, or the only one in its app folder. Never a guess.
+pub fn pick_app(t: Tree, id: u32, app: AppFolder, all: Vec<Installed>) -> Offer {
+    let around = t.chain(id)
+    let (best, depth, several) = (all.len(), 0u64, false)
+    let (inside, others) = (all.len(), false)
+    for i in 0..all.len() {
+        let .Some(at) = t.find_folder(all[i].folder) else { continue }
+        let chain = t.chain(at)
+        if !chain.contains(app.id) { continue }
+        if around.contains(at) {
+            if chain.len() > depth {
+                best = i
+                depth = chain.len()
+                several = false
+            } else if chain.len() == depth && all[i].name != all[best].name {
+                several = true
+            }
+        } else if inside == all.len() {
+            inside = i
+        } else if all[i].name != all[inside].name {
+            others = true
+        }
+    }
+    if best < all.len() && !several { return .App(copy_of(all[best])) }
+    if best == all.len() && inside < all.len() && !others && app.program { return .App(copy_of(all[inside])) }
+    if app.program && is_installed(t.path(app.id)) { .List } else { .Nothing }
+}
+
+priv fn copy_of(app: Installed) -> Installed { Installed { name: app.name.clone(), id: app.id.clone(), folder: app.folder.clone() } }
+
+/// The `steamapps` folder of a Steam game's own folder.
+priv fn Tree.steam_library(t: Tree, id: u32) -> Option<u32> {
+    let .Some(common) = t.parent(id) else { return .None }
+    let .Some(library) = t.parent(common) else { return .None }
+    if lower_name(t, common) == "common" && lower_name(t, library) == "steamapps" { .Some(library) } else { .None }
+}
+
+/// The game Steam keeps in the folder called `name`. Steam has a note about each of its games.
+pub fn find_steam_game(library: str, name: str) -> Option<Installed> needs { std.sys.Fs } {
+    let notes = try { std.sys.Fs.list(library)? } catch { std.sys.IoError { .. } => return .None }
+    for note in notes {
+        let .Some(number) = steam_number(note.name) else { continue }
+        let path = if library.starts_with("/") { "$library/${note.name}" } else { "$library\\${note.name}" }
+        let text = try {
+            if std.sys.Fs.stat(path)?.len > LONGEST_NOTE { continue }
+            std.sys.Fs.read_text(path)?
+        } catch {
+            std.sys.IoError { .. } => continue
+            std.Malformed { .. } => continue
+        }
+        if !std.text.eq_ignore_ascii_case(note_value(text, "installdir"), name) { continue }
+        if number == STEAM_SHARED { return .None }
+        let title = note_value(text, "name")
+        return .Some(Installed { name: if title == "" { name.clone() } else { title }, id: "steam:$number" })
+    }
+    .None
+}
+
+/// The number in `appmanifest_570.acf`.
+priv fn steam_number(file: str) -> Option<str> {
+    if !file.starts_with("appmanifest_") || !file.ends_with(".acf") { return .None }
+    let number = file["appmanifest_".len()..file.len() - ".acf".len()].clone()
+    if is_number(number) { .Some(number) } else { .None }
+}
+
+pub fn is_number(text: str) -> bool {
+    for b in std.bytes.of_str(text) { if b < 48 || b > 57 { return false } }
+    text != "" && text.len() <= 10
+}
+
+/// The value in the first line like `"name"  "Dota 2"`, or nothing.
+pub fn note_value(text: str, key: str) -> str {
+    for line in std.text.lines(text) {
+        let parts = std.text.split(line, "\"")
+        if parts.len() == 5 && parts[1] == key { return parts[3].clone() }
+    }
+    ""
+}
+
+/// A program and the words after it.
+@derive(Eq)
+pub struct Command {
+    pub program: str
+    pub words: str = ""
+}
+
+/// Reads the command an app registered for uninstalling it. Only one whose program is plain to
+/// see counts: the full path of an `.exe`, or Windows' own `msiexec`.
+pub fn read_command(text: str) -> Option<Command> {
+    let all = std.text.trim(text)
+    let (program, words) = if all.starts_with("\"") {
+        let rest = all[1..].clone()
+        let end = try { std.text.find(rest, "\"")? } catch { NotFound {} => return .None }
+        let first = rest[0..end].clone()
+        (first, rest[end + 1..].clone())
+    } else {
+        let end = end_of_program(all)
+        (all[0..end].clone(), all[end..].clone())
+    }
+    let lower = std.text.ascii_lower_str(program)
+    words = std.text.trim(words)
+    if lower is "msiexec" | "msiexec.exe" || lower.ends_with("\\system32\\msiexec.exe") {
+        // `/I` opens a window to change the app. `/X` asks whether to uninstall it.
+        if std.text.ascii_lower_str(words).starts_with("/i{") { words = "/X${words[2..]}" }
+        return .Some(Command { program: "msiexec.exe", words })
+    }
+    if !lower.ends_with(".exe") || !is_full(program) || !is_windows(program) { return .None }
+    .Some(Command { program, words })
+}
+
+/// Without quotes, a path with spaces in it ends at the first `.exe` before a space or the end.
+priv fn end_of_program(text: str) -> u64 {
+    let lower = std.text.ascii_lower_str(text)
+    if lower.starts_with("msiexec ") { return "msiexec".len() }
+    for i in 0..lower.len() {
+        let end = i + ".exe".len()
+        if end > lower.len() { break }
+        if lower.is_char_boundary(i) && lower[i..].starts_with(".exe") && (end == lower.len() || lower.byte(end) == 32) { return end }
+    }
+    lower.len()
+}
+
+/// Where an app is, by what it registered: its folder, or else the folder of its uninstaller or
+/// of the program its icon is from.
+pub fn installed_folder(folder: str, uninstall: str, icon: str) -> str {
+    let named = std.text.trim(folder.replace("\"", ""))
+    if named != "" { return named }
+    if read_command(uninstall) is .Some(command) {
+        let (up, name) = split_path(command.program)
+        // Other programs that can uninstall are shared, like a launcher.
+        if std.text.contains(std.text.ascii_lower_str(name), "unins") { return up }
+    }
+    let shown = std.text.trim(icon.replace("\"", ""))
+    if std.text.contains(shown, ",") { shown = std.text.split(shown, ",")[0].clone() }
+    if std.text.ascii_lower_str(shown).ends_with(".exe") { split_path(shown).0 } else { "" }
+}
+
+/// The folder of a Windows path, and its last name.
+priv fn split_path(path: str) -> (str, str) {
+    let cut = try { std.text.rfind(path, "\\")? } catch { NotFound {} => return ("", path.clone()) }
+    (path[0..cut].clone(), path[cut + 1..].clone())
+}
