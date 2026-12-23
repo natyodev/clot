@@ -1,4 +1,4 @@
-/// Decides which items may never be moved to the Recycle Bin. Only looks at paths, so every rule
+/// Decides which items may never be moved to the bin. Only looks at paths, so every rule
 /// can be tested without a drive. When in doubt the answer is no.
 namespace clot
 
@@ -37,10 +37,15 @@ priv fn why_kept(path: str, scanned: str, keep: Keep) -> Option<str> {
     .None
 }
 
-/// Whether a path is a program's own folder, or in one, which Windows can uninstall properly.
+/// Whether a path is a program's own folder, or in one, which can be uninstalled properly.
 pub fn is_installed(path: str) -> bool {
     let p = parts_of(path)
-    if p.len() < 3 || !is_windows(path) { return false }
+    if p.len() < 3 { return false }
+    if !is_windows(path) {
+        let from: u64 = if p[1] == "applications" { 2 } else if p.len() > 4 && p[1] == "users" && p[3] == "applications" { 4 } else { return false }
+        for i in from..p.len() { if p[i].ends_with(".app") { return true } }
+        return false
+    }
     p[1] is "program files" | "program files (x86)" || p.len() > 6 && p[1] == "users" && p[3] == "appdata" && p[4] == "local" && p[5] == "programs"
 }
 
@@ -61,10 +66,15 @@ priv fn why_protected(path: str) -> Option<str> {
 }
 
 priv fn why_protected_posix(p: Vec<str>) -> Option<str> {
-    if is_posix_system_top(p[1]) { return .Some("The system needs this.") }
+    // At the top of a Mac's drive, hidden names are what macOS keeps for itself.
+    if is_posix_system_top(p[1]) || p[1].starts_with(".") { return .Some("The system needs this.") }
     if p.len() == 2 && is_posix_top(p[1]) { return .Some("The system needs this folder.") }
     if p.len() == 3 && p[1] is "home" | "users" { return .Some("This is a home folder.") }
-    if p.len() <= 4 && p[1] is "mnt" | "media" | "volumes" { return .Some("This may be a whole drive.") }
+    if p.len() == 4 && p[1] == "users" && is_home_folder(p[3]) { return .Some("This computer needs this folder.") }
+    if p.len() == 5 && p[1] == "users" && p[3] == "library" && is_library_folder(p[4]) { return .Some("Apps keep their settings here.") }
+    if p.len() >= 4 && (p[1] == "users" && p[3] == ".trash" || p[1] == "volumes" && p[3] == ".trashes") { return .Some("It is in the Trash already.") }
+    if p.len() == 3 && p[1] == "applications" && p[2] == "utilities" { return .Some("This computer needs this folder.") }
+    if p.len() <= 3 && p[1] == "volumes" || p.len() <= 4 && p[1] is "mnt" | "media" { return .Some("This may be a whole drive.") }
     .None
 }
 
@@ -77,6 +87,17 @@ priv fn is_system_top(name: str) -> bool {
 /// The same for Linux and Mac.
 priv fn is_posix_system_top(name: str) -> bool {
     name is "usr" | "etc" | "var" | "boot" | "bin" | "sbin" | "lib" | "lib32" | "lib64" | "dev" | "proc" | "sys" | "run" | "snap" | "system" | "private"
+}
+
+/// The folders macOS makes in every home.
+priv fn is_home_folder(name: str) -> bool {
+    name is "library" | "desktop" | "documents" | "downloads" | "movies" | "music" | "pictures" | "public" | "applications"
+}
+
+/// Where the apps of a Mac keep everything they have, in `Library` of a home.
+priv fn is_library_folder(name: str) -> bool {
+    name is "application support" | "containers" | "group containers" | "preferences" | "keychains" | "mobile documents" | "cloudstorage"
+        | "mail" | "messages" | "photos" | "calendars" | "accounts" | "caches" | "launchagents"
 }
 
 /// Has to stay itself, though what is in it may go.

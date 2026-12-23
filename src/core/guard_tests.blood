@@ -85,6 +85,22 @@ test "system folders of other systems stay" {
     }
 }
 
+test "what a Mac and its apps need stays, and what is in it may go" {
+    for path in [
+        "/Users/ann/Library", "/users/ANN/library/", "/Users/ann/Documents", "/Users/ann/Desktop", "/Users/ann/Library/Containers", "/Users/ann/Library/Mobile Documents",
+        "/Users/ann/.Trash", "/Users/ann/.Trash/old", "/Volumes/Disk/.Trashes/501/old", "/Applications", "/Applications/Utilities", "/private/tmp/x", "/System/Applications/Mail.app",
+        "/.Spotlight-V100", "/.fseventsd/x", "/Volumes/Disk",
+    ] { assert why_refused(path, path, "/", Keep {}) is .Some(_) }
+    for path in ["/Users/ann/Library/Caches/thing", "/Users/ann/Library/Developer/Xcode/DerivedData", "/Users/ann/Documents/novel", "/Volumes/Disk/films", "/Users/ann/.cache"] {
+        assert why_refused(path, path, "/", Keep {}) is .None
+    }
+}
+
+test "installed Mac apps are recognized" {
+    for path in ["/Applications/Notes.app", "/Applications/Maker/Tool.app/Contents/x", "/Users/ann/Applications/Game.app"] { assert is_installed(path) }
+    for path in ["/Applications", "/Applications/Maker", "/Users/ann/work/build/Mine.app", "/Users/ann/Applications", "/System/x.app"] { assert !is_installed(path) }
+}
+
 test "installed programs are recognized" {
     for path in ["C:\\Program Files\\Adobe", "c:/program files (x86)/Steam/x.dll", "C:\\Users\\Ann\\AppData\\Local\\Programs\\Editor"] { assert is_installed(path) }
     for path in ["C:\\Program Files", "D:\\Games\\Portal", "C:\\Users\\Ann\\AppData\\Local\\Programs", "C:\\Users\\Ann\\AppData\\Local\\Chat", "/Program Files/x/y"] { assert !is_installed(path) }
