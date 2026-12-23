@@ -12,6 +12,10 @@ priv const STRIPE: f32 = 14.0
 priv const SIDE: f32 = 26.0
 priv const PATH_LINE: f32 = 17.0
 priv const PATH_SIZE: f32 = 12.0
+/// More lines than this scroll.
+priv const MOST_LINES: u64 = 12
+/// Letters kept free for the size behind each of several paths.
+priv const SIZE_CELLS: u64 = 12
 
 /// The item the question is about, as it was when the question came up.
 pub struct Asked {
@@ -36,7 +40,7 @@ pub struct Leaving {
 pub struct Emptying { pub bin: Bin, pub since: u64 }
 
 /// Whether a question is on screen.
-pub fn State.asking(s: State) -> bool { s.asked is .Some(_) || s.leaving is .Some(_) || s.emptying is .Some(_) }
+pub fn State.asking(s: State) -> bool { s.asked is .Some(_) || s.asked_all is .Some(_) || s.leaving is .Some(_) || s.emptying is .Some(_) }
 
 pub fn Leaving.is_steam(leaving: Leaving) -> bool { leaving.app.id.starts_with("steam:") }
 
@@ -44,8 +48,8 @@ pub fn Leaving.is_steam(leaving: Leaving) -> bool { leaving.app.id.starts_with("
 priv struct Question {
     ask: str
     name: str
-    /// The whole path.
-    place: str
+    /// The whole path of everything it is about, and the size of each when there are several.
+    places: Vec<(str, str)>
     amount: str
     /// Below the size, in gray.
     calm: str
@@ -59,28 +63,69 @@ pub fn draw_confirm(s: State, mut v: ui.View<Msg>) {
     if s.asked is .Some(asked) {
         let red: Vec<str> = if is_installed(asked.path) { ["This belongs to an installed program.", "Uninstalling it, from its menu or in Windows Settings, is the cleaner way."] } else { [] }
         draw_question(mut v, Question {
-            ask: "Move this to the Recycle Bin?", name: asked.name.clone(), place: asked.path.clone(), amount: amount(asked)
+            ask: "Move this to the Recycle Bin?", name: asked.name.clone(), places: [(asked.path.clone(), "")], amount: amount(asked)
             calm: "It stays in the Recycle Bin, and the space stays taken, until you empty the bin.", red, yes: "Move to Recycle Bin", go: .MoveNow
         })
+    } else if s.asked_all is .Some(all) {
+        draw_question(mut v, about_all(all))
     } else if s.leaving is .Some(leaving) {
         let steam = leaving.is_steam()
         draw_question(mut v, Question {
-            ask: "Uninstall this?", name: leaving.what.name.clone(), place: leaving.what.path.clone(), amount: amount(leaving.what)
+            ask: "Uninstall this?", name: leaving.what.name.clone(), places: [(leaving.what.path.clone(), "")], amount: amount(leaving.what)
             calm: if steam { "Steam opens and asks once more." } else { "Its own uninstaller opens, and may ask more." }
             red: ["This cannot be undone.", "Saved games and settings may be deleted too."], yes: if steam { "Uninstall with Steam" } else { "Start its uninstaller" }, go: .UninstallNow
         })
     } else if s.emptying is .Some(emptying) {
         let Bin { items, size } = emptying.bin
         draw_question(mut v, Question {
-            ask: "Empty the Recycle Bin?", name: "Everything in it", place: "On all drives", amount: "${show_size(size)} in ${show_count(items)} ${if items == 1 { "item" } else { "items" }}"
+            ask: "Empty the Recycle Bin?", name: "Everything in it", places: [("On all drives", "")], amount: "${show_size(size)} in ${show_count(items)} ${if items == 1 { "item" } else { "items" }}"
             calm: "That includes what you put there yourself and from other apps."
             red: ["This cannot be undone.", "Everything in the bin is deleted for good."], yes: "Empty Recycle Bin", go: .EmptyNow
         })
     }
 }
 
+priv fn about_all(all: AskedAll) -> Question {
+    let n = all.items.len()
+    let (size, files, installed) = (0u64, 0u64, 0u64)
+    for item in all.items {
+        size += item.size
+        files += item.files
+        if is_installed(item.path) { installed += 1 }
+    }
+    let red: Vec<str> = []
+    if all.staying > 0 { red.push("${all.staying} more that you picked will stay, because Clot cannot move ${if all.staying == 1 { "it" } else { "them" }}.") }
+    if installed > 0 { red.push("$installed of these belong to installed programs. Uninstalling those is the cleaner way.") }
+    Question {
+        ask: if n == 1 { "Move this to the Recycle Bin?" } else { "Move these $n items to the Recycle Bin?" }, name: "All of this moves", places: [(item.path.clone(), show_size(item.size)) for item in all.items]
+        amount: "${show_size(size)} in ${show_count(files)} ${if files == 1 { "file" } else { "files" }}"
+        calm: "It stays in the Recycle Bin, and the space stays taken, until you empty the bin.", red: move red, yes: "Move to Recycle Bin", go: .MoveAllNow
+    }
+}
+
+/// Every path in lines that fit, with its size behind the first one.
+priv fn place_lines(places: Vec<(str, str)>) -> Vec<(str, str)> {
+    let cells = ((PANEL_W - SIDE * 2.0 - 24.0) / (PATH_SIZE * MONO_LETTER)).to_u64()
+    let out: Vec<(str, str)> = []
+    for (path, size) in places {
+        let lines = in_lines(path, if size == "" { cells } else { cells - SIZE_CELLS })
+        for i in 0..lines.len() { out.push((lines[i].clone(), if i == 0 { size.clone() } else { "" })) }
+    }
+    out
+}
+
+priv fn draw_lines(mut v: ui.View<Msg>, lines: Vec<(str, str)>) {
+    for i in 0..lines.len() {
+        v.row("line$i", ui.Box { h: .Fixed(PATH_LINE) }) { mut v =>
+            v.text_box("path", lines[i].0, .Hug, .Fixed(PATH_LINE), words(mut v, PATH_SIZE, ui.FACE_MONO, BONE_INK))
+            v.space()
+            if lines[i].1 != "" { v.text_box("size", lines[i].1, .Hug, .Fixed(PATH_LINE), words(mut v, PATH_SIZE, ui.FACE_MONO, BONE_MUTED)) }
+        }
+    }
+}
+
 priv fn draw_question(mut v: ui.View<Msg>, q: Question) {
-    let lines = in_lines(q.place, ((PANEL_W - SIDE * 2.0 - 24.0) / (PATH_SIZE * MONO_LETTER)).to_u64())
+    let lines = place_lines(q.places)
     let veil = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x000000, 0.72)) })
     v.stack("confirm", ui.Box { style: veil, ..ui.Box.fill() }) { mut v =>
         // Enter cancels too, even with the other button in focus: nothing moves by a key held too long.
@@ -93,7 +138,13 @@ priv fn draw_question(mut v: ui.View<Msg>, q: Question) {
                     v.text_box("ask", q.ask, .Hug, .Fixed(30.0), words(mut v, 20.0, ui.FACE_BOLD, BONE_INK))
                     v.text_box("name", ui.tokens.fit(q.name, 56, .Middle), .Hug, .Fixed(24.0), words(mut v, 14.0, ui.FACE_MEDIUM, BONE_INK))
                     v.col("path", ui.Box { h: .Hug, pad: ui.Insets.xy(12.0, 8.0), style: v.style(ui.Style { bg: .Some(rgb(0xdcd3c4)) }) }) { mut v =>
-                        for i in 0..lines.len() { v.text_box("line$i", lines[i], .Hug, .Fixed(PATH_LINE), words(mut v, PATH_SIZE, ui.FACE_MONO, BONE_INK)) }
+                        if lines.len() <= MOST_LINES {
+                            draw_lines(mut v, lines)
+                        } else {
+                            v.scroll("all", ui.Box { h: .Fixed(MOST_LINES.to_f32() * PATH_LINE) }) { mut v =>
+                                v.col("lines", ui.Box { h: .Fixed(lines.len().to_f32() * PATH_LINE), pad: ui.Insets { right: 14.0 } }) { mut v => draw_lines(mut v, lines) }
+                            }
+                        }
                     }
                     v.spacer("gap1", .Fixed(1.0), .Fixed(12.0))
                     v.text_box("how_much", q.amount, .Hug, .Fixed(22.0), words(mut v, 14.0, ui.FACE_MONO, BONE_INK))

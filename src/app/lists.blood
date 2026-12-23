@@ -32,7 +32,7 @@ priv fn draw_rows(s: State, area: ui.Rect, about: str, rows: Vec<Row>, mut v: ui
             v.stack("rows", size) { mut v =>
                 v.col("under", size) { mut v =>
                     for i in 0..rows.len() {
-                        let on = s.selected == .Some(rows[i].id)
+                        let on = s.selected == .Some(rows[i].id) || s.picked.contains(rows[i].id)
                         if !on && s.hover != .Some(rows[i].id) { continue }
                         let y = i.to_f32() * ROW
                         fill(mut v, ui.Rect.new(0.0, y, area.w - SCROLL, ROW - 1.0), rgb(if on { CHOSEN } else { RAISED }))
@@ -44,22 +44,26 @@ priv fn draw_rows(s: State, area: ui.Rect, about: str, rows: Vec<Row>, mut v: ui
                     for i in 0..rows.len() { paint_row(s.scan.tree, rows[i], i.to_f32() * ROW, area.w - SCROLL, most, mut v) }
                 }
             }
-            v.on_input { move e => rows_input(s, rows, e) }
+            v.on_input { move e => rows_input(s, rows, area.w, e) }
         }
     }
 }
 
-priv fn rows_input(s: State, rows: Vec<Row>, e: ui.InputEvent) -> ui.Reply<Msg> {
-    let at = if e.y < 0.0 { rows.len() } else { (e.y / ROW).to_u64() }
+/// The row at a height in the list.
+pub fn row_at(y: f32) -> u64 { (y / ROW).to_u64() }
+
+priv fn rows_input(s: State, rows: Vec<Row>, w: f32, e: ui.InputEvent) -> ui.Reply<Msg> {
+    let at = if e.y < 0.0 { rows.len() } else { row_at(e.y) }
     let under: Option<u32> = if at < rows.len() { .Some(rows[at].id) } else { .None }
     match e.kind {
         .Down { button: .Right, .. } => right_click(under, e)
         .Move if s.aiming => right_click(under, e)
+        .Move | .Leave | .Cancel | .Up { .. } if s.press is .Some(_) => s.pull(e, w, rows.len().to_f32() * ROW)
         .Move => if under == s.hover { .Pass } else { .Send(.Hover(under)) }
         .Leave => .Send(.Hover(.None))
         .Down { button: .Left, clicks } => {
             let .Some(id) = under else { return .Pass }
-            if clicks % 2 == 0 { .Send(.ShowOnMap(id)) } else { .Send(.Select(id)) }
+            if clicks % 2 == 0 { .Send(.ShowOnMap(id)) } else { .Send(.Press(.Some(id), e.x, e.y)) }
         }
         _ => .Pass
     }

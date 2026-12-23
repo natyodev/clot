@@ -10,7 +10,8 @@ layer FolderTrash: Trash needs { std.sys.Fs } {
     fn move_in(path: str) -> Fate fails { NotMoved } {
         try {
             std.sys.Fs.make_dir_all("/bin-of-test")?
-            std.sys.Fs.rename(path, "/bin-of-test/item")?
+            let more = std.sys.Fs.list_lossless("/bin-of-test")?.entries.len()
+            std.sys.Fs.rename(path, if more == 0 { "/bin-of-test/item" } else { "/bin-of-test/item$more" })?
         } catch { std.sys.IoError { .. } => fail NotMoved { why: "The move failed." } }
         if path.contains("huge") { .NotInBin } else { .InBin }
     }

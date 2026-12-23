@@ -242,6 +242,12 @@ priv fn draw_bottom(s: State, mut v: ui.View<Msg>) {
     let node = s.scan.tree.nodes[id.to_u64()]
     let cells = ((v.width() - 280.0) / (12.0 * MONO_LETTER)).to_u64()
     v.row("bottom", ui.Box { h: .Fixed(BOTTOM), align: .Center, gap: 18.0, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
+        if s.picked.len() > 1 {
+            v.text_box("picked", "${s.picked.len()} items picked. Right-click one of them to move them all.", .Hug, .Hug, words(mut v, 12.0, ui.FACE_REGULAR, INK))
+            v.space()
+            v.text_box("size", show_size(s.picked_size()), .Hug, .Hug, mono)
+            return
+        }
         v.text_box("path", ui.tokens.fit(full_name(s.scan.tree, id), cells, .Middle), .Hug, .Hug, mono)
         v.space()
         if node.kind == .File { v.text_box("type", file_type(node.name).label(), .Hug, .Hug, muted) }

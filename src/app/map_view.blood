@@ -10,6 +10,8 @@ priv const MOST_SHADED: u64 = 1200
 priv const LEAST_SHADED: f32 = 8.0
 /// Blood cells, only in tiles with room for them. Each is a rectangle, so they are few.
 priv const MOST_CELLS: u64 = 260
+/// Picked items with a white edge. More than can be moved at once, so none of those goes without.
+priv const MOST_MARKED: u64 = 150
 priv const CELLS_W: f32 = 84.0
 priv const CELLS_H: f32 = 60.0
 
@@ -30,6 +32,10 @@ pub fn draw_map(s: State, area: ui.Rect, mut v: ui.View<Msg>) {
         }
         v.col("marks", size) { mut v =>
             if s.selected is .Some(id) { outline(s, area, id, 2.0, mut v) }
+            for i in 0..std.num.min<u64>(s.picked.len(), MOST_MARKED) { outline(s, area, s.picked[i], 2.0, mut v) }
+            if s.band is .Some(band) {
+                let _ = v.paint_rect(ui.PaintRect { at: band, fill: ui.Color.from_rgb(0xffffff, 0.12), border_w: 1.0, border_color: rgb(0xffffff) })
+            }
             if s.hover is .Some(id) {
                 outline(s, area, id, 1.0, mut v)
                 paint_tip(s, area, id, mut v)
@@ -44,11 +50,11 @@ priv fn map_input(s: State, area: ui.Rect, e: ui.InputEvent) -> ui.Reply<Msg> {
     match e.kind {
         .Down { button: .Right, .. } => right_click(under, e)
         .Move if s.aiming => right_click(under, e)
+        .Move | .Leave | .Cancel | .Up { .. } if s.press is .Some(_) => s.pull(e, area.w, area.h)
         .Move => if under == s.hover { .Pass } else { .Send(.Hover(under)) }
         .Leave => .Send(.Hover(.None))
         .Down { button: .Left, clicks } => {
-            let .Some(id) = under else { return .Send(.Clear) }
-            if clicks % 2 == 0 { .Send(.Open(id)) } else { .Send(.Select(id)) }
+            if clicks % 2 == 0 && under is .Some(id) { .Send(.Open(id)) } else { .Send(.Press(under, e.x, e.y)) }
         }
         _ => .Pass
     }
