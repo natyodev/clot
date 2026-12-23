@@ -32,7 +32,7 @@ priv fn run() -> u8 needs { Folders, std.sys.Fs, std.sys.Env, std.sys.Stdio, std
 
 pub fn report(s: Scan, ms: u64) -> str {
     let root = s.tree.nodes[0]
-    let out = "${show_size(root.size)} in ${root.files} files under ${root.name} ($ms ms)\n"
+    let out = "${show_size(root.size)} (${root.size} bytes) in ${root.files} files under ${root.name} ($ms ms)\n"
     out.push("Totals are file sizes, not space on disk.\n\n")
     for id in s.tree.biggest_folders(SHOWN) {
         out.push("${show_size(s.tree.nodes[id.to_u64()].size)}\t${s.tree.path(id)}\n")
